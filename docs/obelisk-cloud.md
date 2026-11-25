@@ -105,10 +105,10 @@ preconditions, reusable draft creation and its explicit parent revision.
 
 ## Other commands
 
-`cloud app new [--command-id ID]` captures its initial public values in the
-workflow and uses `create`. With an explicit ID, it first reads
-`GET /v1/commands/ID`, recovering a result before rebuilding inputs from files
-or environment that might have changed.
+`cloud app new [--command-id ID]` creates a bare app (only `app_name`, from
+`--app`, `OBELISK_APP_NAME` or `./app.toml`) with `create` and fails when the
+name exists. Retrying with the same ID replays the accepted creation.
+Configuration and values are staged with `stage` or `push`.
 
 `cloud app apply|enable|disable|delete [--command-id ID]` builds its request in
 the workflow and uses `command`. Apply reads the selected draft (default

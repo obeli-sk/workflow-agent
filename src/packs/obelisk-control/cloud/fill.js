@@ -21,6 +21,9 @@ export function requiredSecrets(policy) {
 
 // The error for an app whose required secrets the user has not set: stage instead, so the user
 // can set them before applying.
+// PORT: push.rs's `STAGE_HINT`.
+export const STAGE_HINT = "or run `obelisk cloud app stage` to stage app.toml in the default draft, creating a missing app, then fill the values from the CLI or dashboard and run `obelisk cloud app apply`";
+
 export function needsUserSecrets(name, secrets) {
     return `App ${name} requires secret(s) ${secrets.join(", ")}, which only the user sets. Stage the app with \`obelisk cloud app stage --app ${name} -d DEPLOYMENT\` (or \`--empty-deployment\`) and ${USER_SETS_SECRETS}`;
 }
@@ -128,7 +131,7 @@ export function initialValues(name, policy, explicit, fillEnv) {
     const secrets = requiredSecrets(policy);
     if (secrets.length > 0) throw needsUserSecrets(name, secrets);
     const { pending } = collectValues(
-        "Retry with `--fill`, or `--fill-non-interactive` to read same-named environment variables",
+        `Retry with \`--fill\`, or \`--fill-non-interactive\` to read same-named environment variables, ${STAGE_HINT}`,
         without(policy, explicit), {}, fillEnv,
     );
     const env = {};

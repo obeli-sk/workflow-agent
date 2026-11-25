@@ -22,7 +22,7 @@ import { DEPLOYMENT_TEMPLATE } from "./obelisk-deployment-template.js";
 import { isCasNamespacedDigest } from "./fs.js";
 import { parseToml } from "../../../packs/obelisk-control/cloud/toml.js";
 import { draftArg, draftChanges, draftValues, endpoints, errorMessage, humanOutput, lifecycleOutcome, renderSummary } from "../../../packs/obelisk-control/cloud/output.js";
-import { applyRequest, explicitValues, initialValues, needsUserSecrets, remainingValues, unsetOptional, userSuppliedPolicy, USER_SETS_SECRETS } from "../../../packs/obelisk-control/cloud/fill.js";
+import { applyRequest, explicitValues, initialValues, needsUserSecrets, remainingValues, STAGE_HINT, unsetOptional, userSuppliedPolicy, USER_SETS_SECRETS } from "../../../packs/obelisk-control/cloud/fill.js";
 import { appConfig, configForApp, validateCloudAppName } from "../../../packs/obelisk-control/cloud/policy.js";
 import { appliedRevision } from "../../../packs/obelisk-control/cloud/client.js";
 
@@ -248,36 +248,16 @@ function ensureApp(name, cloud, globals, out, beforeCreate = () => {}) {
     return existing;
 }
 
+// PORT: cloud.rs's `CloudApp::New`: a bare app that fails when the name exists.
 function cloudNew(interp, args, globals, cloud, out) {
-    const { opts } = parseOptions(args, {
-        "-a": "--app-config", "--app-config": true, "--env": [],
-        "--fill": false, "--fill-non-interactive": false, "--command-id": true,
-    }, []);
-    if (opts["--fill"] && opts["--fill-non-interactive"]) throw new UsageError("the argument '--fill' cannot be used with '--fill-non-interactive'");
+    const { opts } = parseOptions(args, { "--command-id": true }, []);
     const id = opts["--command-id"] ?? `E_${ulid()}`;
     if (globals.verbose) out.stderr += `Cloud command execution ID: ${id}\n`;
-    const print = (row) => {
-        if (globals.json) out.stdout += `${prettyJson(row)}\n`;
-        else out.stderr += globals.verbose ? humanOutput(row) : renderSummary({ kind: "app", message: "App created." }, row);
-    };
-    if (opts["--command-id"] !== undefined) {
-        const accepted = cloudValue(cloud.read(["v1", "commands", id]), globals, true, id);
-        if (accepted !== null) return print(accepted);
-    }
-    const path = opts["--app-config"] ?? APP_POLICY_FILE;
-    const text = readPolicy(interp, path);
-    if (opts["--app-config"] !== undefined && text === null) throw `Cannot read app config ${path}: No such file or directory`;
-    const config = text === null ? null : appConfig(text, path);
-    const name = globals.app ?? exportedVar(interp, "OBELISK_APP_NAME") ?? config?.appName ?? appName(interp, globals.app);
+    const name = appName(interp, globals.app);
     validateCloudAppName(name);
-    const local = configForApp(name, config, path, opts["--app-config"] !== undefined, false);
-    const explicit = explicitValues(opts["--env"] ?? [], Object.fromEntries(exportedEnv(interp)));
-    if ((opts["--fill"] || opts["--fill-non-interactive"] || explicit.length) && !local) throw "Initial values require an app config";
-    if (opts["--fill"]) throw "`--fill` requires a terminal; use `--fill-non-interactive` to read same-named environment variables";
-    const body = local
-        ? { app_toml: local.text, ...initialValues(name, userSuppliedPolicy(local), explicit, opts["--fill-non-interactive"] ? Object.fromEntries(exportedEnv(interp)) : null) }
-        : { app_toml: `app_name = ${JSON.stringify(name)}\n` };
-    print(createApp(name, body, id, cloud, globals));
+    const row = createApp(name, { app_toml: `app_name = ${JSON.stringify(name)}\n` }, id, cloud, globals);
+    if (globals.json) out.stdout += `${prettyJson(row)}\n`;
+    else out.stderr += globals.verbose ? humanOutput(row) : renderSummary({ kind: "app", message: "App created." }, row);
 }
 
 function done(out, stdout) {
@@ -504,7 +484,7 @@ function cloudPush(interp, args, globals, cloud, out) {
         const missing = draftValues(staged, "missing");
         const secrets = missing.filter((value) => value.startsWith("secret ")).map((value) => value.slice(7));
         if (secrets.length) throw needsUserSecrets(name, secrets);
-        if (missing.length) throw `Missing values: ${missing.join(", ")}. Pass them with \`--env NAME[=VALUE]\`, or retry with \`--fill-non-interactive\``;
+        if (missing.length) throw `Missing values: ${missing.join(", ")}. Pass them with \`--env NAME[=VALUE]\`, retry with \`--fill-non-interactive\`, ${STAGE_HINT}`;
         const unset = unsetOptional(filled);
         if (unset.length) out.stderr += `Optional configuration not set: ${unset.join(", ")}. Pass them with \`--env\`, or push with \`--fill-non-interactive\`.\n`;
         out.stderr += "→ obelisk cloud app deployment submit\n";
@@ -2099,7 +2079,7 @@ Commands:
   admin       Perform operator-only destructive maintenance on the selected app
   pull        Write the app's app.toml, active deployment.toml and source files (fetched on first read)
                 [-o|--output DIR] [-f|--force] [--include-generated-metadata]
-  new         Create a stopped app; apply explicitly to start it
+  new         Create a bare app, failing when the name exists; configure it with stage or push
                 [-a APP_CONFIG] [VALUES] [--command-id ID]
   status      Show the app's state, endpoints, Machine and API health, and your drafts [-a APP_CONFIG]
   events      List recent lifecycle and Machine events, newest first [-n LIMIT]

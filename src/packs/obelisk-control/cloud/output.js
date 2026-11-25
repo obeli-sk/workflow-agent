@@ -52,7 +52,7 @@ export function renderSummary(summary, value) {
             break;
         case "apps": {
             const apps = Array.isArray(value?.apps) ? value.apps : [];
-            if (apps.length === 0) line("No apps. Run `obelisk cloud app new` to create one.");
+            if (apps.length === 0) line("No apps.");
             for (const item of apps) out += app(item);
             break;
         }
