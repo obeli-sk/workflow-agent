@@ -2090,7 +2090,7 @@ Commands:
   admin       Perform operator-only destructive maintenance on the selected app
   pull        Write the app's app.toml, active deployment.toml and source files (fetched on first read)
                 [-o|--output DIR] [-f|--force] [--include-generated-metadata]
-  new         Create a bare app, failing when the name exists; configure it with stage or push
+  new         Create and start a bare app running an empty deployment, failing when the name exists; configure it with stage or push
                 [-a APP_CONFIG] [VALUES] [--command-id ID]
   status      Show the app's state, endpoints, Machine and API health, and your drafts [-a APP_CONFIG]
   events      List recent lifecycle and Machine events, newest first [-n LIMIT]
