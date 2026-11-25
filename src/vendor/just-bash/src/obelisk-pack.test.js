@@ -303,12 +303,18 @@ test("cloud app stage creates a missing app bare, submits, then edits one captur
     assert.match(run(i, "cloud app stage --app other -d deployment.toml", other).stderr, /app\.toml is for app `demo`, but the selected app is `other`/);
     assert.equal(other.calls.length + other.runs.length, 0);
 
-    // Without a deployment, stage still creates the app outside cloud.run.
-    const plain = fakeCloud();
+    // A new app stages ./deployment.toml by default, so applying the draft brings up the whole app.
+    const plain = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
     assert.equal(run(i, "cloud app stage", plain).exitCode, 0);
     assert.deepEqual(plain.runs, []);
-    assert.deepEqual(plain.draftRequests.map(({ section }) => section), [["config"]]);
+    assert.deepEqual(plain.draftRequests.map(({ section }) => section), [["config"], ["deployment"]]);
     assert.equal(plain.creates.length, 1);
+
+    // Without a deployment, a missing app is not created.
+    i.vfs.remove("/workspace/app/deployment.toml");
+    const nothing = fakeCloud();
+    assert.match(run(i, "cloud app stage", nothing).stderr, /\.\/deployment\.toml was not found; pass `--deployment PATH` or `--empty-deployment`/);
+    assert.equal(nothing.creates.length, 0);
 
     for (const args of ["cloud app stage -d deployment.toml --empty-deployment", "cloud app stage --description x"]) {
         assert.notEqual(run(i, args, fakeCloud()).exitCode, 0, args);
@@ -366,9 +372,11 @@ test("push preserves browser settings and does not fill an integration-supplied 
     const cloud = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
     const result = run(i, "cloud app push --empty-deployment --fill-non-interactive", cloud);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(cloud.draftRequests[0].body, policy);
-    assert.ok(!cloud.draftRequests.some(({ section }) => section[0] === "env"));
-    assert.deepEqual(appConfig(cloud.draftRequests[0].body).cloud.integrations.browser.allowed_hosts, ["https://app.example.com"]);
+    // The new app is created with its config, so the draft carries only the deployment.
+    const created = JSON.parse(cloud.creates[0].body);
+    assert.deepEqual(created, { app_toml: policy, env: {}, secrets: {} });
+    assert.deepEqual(cloud.draftRequests.map(({ section }) => section), [["deployment"]]);
+    assert.deepEqual(appConfig(created.app_toml).cloud.integrations.browser.allowed_hosts, ["https://app.example.com"]);
 });
 
 test("cloud app push --empty-deployment and deployment submit --empty skip deployment.toml", () => {
@@ -500,7 +508,9 @@ test("cloud app push forwards --env with only the named variables and applies it
     const out = run(i, "cloud app push --env MODE --env REGION=eu", cloud);
     assert.equal(out.exitCode, 0, out.stderr);
     assert.match(cloud.opens[0].key, /^push-[0-9a-z]{26}$/);
-    assert.deepEqual(cloud.draftRequests.filter(({ section }) => section[0] === "env").map(({ section, body }) => [section[1], JSON.parse(body).value]), [["MODE", "prod"], ["REGION", "eu"]]);
+    // A new app gets its values with the creation request.
+    assert.deepEqual(JSON.parse(cloud.creates[0].body).env, { MODE: "prod", REGION: "eu" });
+    assert.ok(!cloud.draftRequests.some(({ section }) => section[0] === "env"));
     assert.equal(cloud.lastCommandDraftId, 1);
 
     i.vfs.writeFile("/workspace/app/app.toml", 'app_name = "demo"\n[secrets]\nAPI_KEY = {}\n[public_env]\nOTHER = {}\n');

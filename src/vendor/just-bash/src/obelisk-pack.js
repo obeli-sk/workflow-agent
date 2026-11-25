@@ -153,7 +153,7 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     if (source !== undefined && empty) throw new UsageError("the argument '--deployment <DEPLOYMENT>' cannot be used with '--empty-deployment'");
     const existing = source !== undefined && DEPLOYMENT_ID.test(source);
     if ((source === undefined || existing) && !empty && description !== null) throw "`--description` requires a deployment manifest or `--empty-deployment`";
-    const prepared = source === undefined || existing ? null : prepareManifest(interp, source);
+    let prepared = source === undefined || existing ? null : prepareManifest(interp, source);
     const policy = readPolicy(interp, configPath);
     if (policy === null && opts["--app-config"] !== undefined) throw `Cannot read app config ${configPath}: No such file or directory`;
     const configured = policy === null ? null : appConfig(policy, configPath).appName;
@@ -168,8 +168,15 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     if (policy === null && source === undefined && !empty && !opts["--fill-non-interactive"] && explicit.length === 0) {
         throw "Nothing to stage: ./app.toml not found; pass --app-config, --deployment or values";
     }
-    const current = ensureApp(name, cloud, globals, out, () => {
+    const { app: current } = ensureApp(name, cloud, globals, out, () => {
         if (existing) throw `App ${name} does not exist, so it has no deployment to stage`;
+        // PORT: stage.rs: applying a new app's draft brings up the whole app.
+        if (prepared === null && !empty) {
+            if (readPolicy(interp, "deployment.toml") === null) {
+                throw `App ${name} does not exist and ./deployment.toml was not found; pass \`--deployment PATH\` or \`--empty-deployment\``;
+            }
+            prepared = prepareManifest(interp, "deployment.toml");
+        }
     });
     const context = {
         interp, out, verbose: globals.verbose,
@@ -237,15 +244,16 @@ function createApp(name, body, commandId, cloud, globals) {
     return cloudValue(response, globals, false, commandId);
 }
 
+// `beforeCreate` may return the creation body; a bare app is created otherwise.
 function ensureApp(name, cloud, globals, out, beforeCreate = () => {}) {
     validateCloudAppName(name);
     const existing = cloudValue(cloud.read(["v1", "apps", name]), globals, true);
     if (existing === null) {
-        beforeCreate();
+        const body = beforeCreate() ?? { app_toml: `app_name = ${JSON.stringify(name)}\n` };
         out.stderr += `App ${name} does not exist; creating it\n→ obelisk cloud app new\n`;
-        return createApp(name, { app_toml: `app_name = ${JSON.stringify(name)}\n` }, `E_${ulid()}`, cloud, globals);
+        return { app: createApp(name, body, `E_${ulid()}`, cloud, globals), created: true };
     }
-    return existing;
+    return { app: existing, created: false };
 }
 
 // PORT: cloud.rs's `CloudApp::New`: a bare app that fails when the name exists.
@@ -466,7 +474,12 @@ function cloudPush(interp, args, globals, cloud, out) {
     const variables = Object.fromEntries(exported);
     const explicit = explicitValues(env, variables);
     out.stderr += `Pushing ${name}\n`;
-    const current = ensureApp(name, cloud, globals, out, () => initialValues(name, userSuppliedPolicy(config), explicit, fill ? variables : null));
+    // PORT: push.rs: creation applies app.toml and values, so the apply only switches the deployment.
+    let initial = null;
+    const { app: current, created } = ensureApp(name, cloud, globals, out, () => {
+        initial = initialValues(name, userSuppliedPolicy(config), explicit, fill ? variables : null);
+        return { app_toml: configured === name ? policy : withAppName(policy, name), env: initial.env, secrets: initial.secrets };
+    });
     out.stderr += `→ obelisk cloud app stage --draft ${draft}\n`;
     const opened = cloudValue(cloud.openDraft(name, draft, appliedRevision(current)), globals);
     const context = {
@@ -479,12 +492,14 @@ function cloudPush(interp, args, globals, cloud, out) {
     let id;
     let staged;
     try {
-        let filled;
-        ({ draft: staged, filled } = stageDraft(name, opened, policy, explicit, fill ? variables : null, cloud, globals, (line) => { out.stderr += `${line}\n`; }));
-        const missing = draftValues(staged, "missing");
-        const secrets = missing.filter((value) => value.startsWith("secret ")).map((value) => value.slice(7));
-        if (secrets.length) throw needsUserSecrets(name, secrets);
-        if (missing.length) throw `Missing values: ${missing.join(", ")}. Pass them with \`--env NAME[=VALUE]\`, retry with \`--fill-non-interactive\`, ${STAGE_HINT}`;
+        let filled = initial?.filled;
+        if (!created) {
+            ({ draft: staged, filled } = stageDraft(name, opened, policy, explicit, fill ? variables : null, cloud, globals, (line) => { out.stderr += `${line}\n`; }));
+            const missing = draftValues(staged, "missing");
+            const secrets = missing.filter((value) => value.startsWith("secret ")).map((value) => value.slice(7));
+            if (secrets.length) throw needsUserSecrets(name, secrets);
+            if (missing.length) throw `Missing values: ${missing.join(", ")}. Pass them with \`--env NAME[=VALUE]\`, retry with \`--fill-non-interactive\`, ${STAGE_HINT}`;
+        }
         const unset = unsetOptional(filled);
         if (unset.length) out.stderr += `Optional configuration not set: ${unset.join(", ")}. Pass them with \`--env\`, or push with \`--fill-non-interactive\`.\n`;
         out.stderr += "→ obelisk cloud app deployment submit\n";

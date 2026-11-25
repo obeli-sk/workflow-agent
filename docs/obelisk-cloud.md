@@ -84,12 +84,15 @@ An existing `Dep_` ID is staged without a submission, and without app.toml the
 draft keeps its config. A failed upload leaves the draft untouched. Stage permits
 missing values so the user can fill them later, and never applies. Without `-d`
 or `--empty-deployment`, the draft keeps its already-staged deployment, matching
-the Obelisk CLI.
+the Obelisk CLI; a missing app stages `./deployment.toml` instead, and is not
+created when that file is absent.
 
 `cloud app push [-a app.toml] [-d deployment.toml | --empty-deployment]
 [--env NAME[=VALUE]]... [--fill-non-interactive]` generates its unique draft label
 in the workflow, captures the applied revision, opens the draft, stages config
-and values, and checks required values before uploading. It then uploads, stages
+and values, and checks required values before uploading. A missing app is
+created with its config and values instead, so the draft carries only the
+deployment and the apply just switches to it. It then uploads, stages
 the deployment ID, and applies through `command`. Cleanup happens only after a
 request exhausts its retries or a permanent preparation error occurs, and uses
 the captured draft ID. Failed applies leave their draft for inspection.

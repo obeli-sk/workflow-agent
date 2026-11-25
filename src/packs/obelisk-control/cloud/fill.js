@@ -130,13 +130,13 @@ export function applyRequest(name, key, draft, current, force, note) {
 export function initialValues(name, policy, explicit, fillEnv) {
     const secrets = requiredSecrets(policy);
     if (secrets.length > 0) throw needsUserSecrets(name, secrets);
-    const { pending } = collectValues(
+    const { report, pending } = collectValues(
         `Retry with \`--fill\`, or \`--fill-non-interactive\` to read same-named environment variables, ${STAGE_HINT}`,
         without(policy, explicit), {}, fillEnv,
     );
     const env = {};
     for (const { name: key, value } of [...explicit, ...pending]) env[key] = value;
-    return { env, secrets: {} };
+    return { env, secrets: {}, filled: { declarations: report } };
 }
 
 // PORT: push.rs's `optional_unset`: optional declarations left unset by a fill.
