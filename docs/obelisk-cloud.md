@@ -83,9 +83,9 @@ reuses the named draft and stages config, values and the submitted deployment ID
 An existing `Dep_` ID is staged without a submission, and without app.toml the
 draft keeps its config. A failed upload leaves the draft untouched. Stage permits
 missing values so the user can fill them later, and never applies. Without `-d`
-or `--empty-deployment`, the draft keeps its already-staged deployment, matching
-the Obelisk CLI; a missing app stages `./deployment.toml` instead, and is not
-created when that file is absent.
+or `--empty-deployment` it stages `./deployment.toml` like push, or, when that
+file is absent, keeps the draft's deployment, matching the Obelisk CLI; a missing
+app is then not created.
 
 `cloud app push [-a app.toml] [-d deployment.toml | --empty-deployment]
 [--env NAME[=VALUE]]... [--fill-non-interactive]` generates its unique draft label

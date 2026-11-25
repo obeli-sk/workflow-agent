@@ -291,6 +291,13 @@ test("cloud app stage creates a missing app bare, submits, then edits one captur
     const emptyId = empty.calls.find((call) => call.method === "PUT").path.slice("/v1/deployments/".length);
     assert.equal(JSON.parse(empty.draftRequests.at(-1).body).deployment_id, emptyId);
 
+    // Like push, ./deployment.toml is staged by default for an existing app too.
+    const defaulted = fakeCloud({ "GET /api/v1/apps/demo": ok({ status: "running" }), "PUT /v1/deployments/*": { status: 201, body: "" } });
+    assert.equal(run(i, "cloud app stage", defaulted).exitCode, 0);
+    const defaultId = defaulted.calls.find((call) => call.method === "PUT").path.slice("/v1/deployments/".length);
+    assert.equal(JSON.parse(defaulted.draftRequests.at(-1).body).deployment_id, defaultId);
+    assert.equal(defaulted.creates.length, 0);
+
     // A failed submission stages nothing.
     const failed = fakeCloud({ "GET /api/v1/apps/demo": ok({ status: "running" }), "PUT /v1/deployments/*": { status: 500, body: "boom" } });
     const refused = run(i, "cloud app stage -d deployment.toml", failed);

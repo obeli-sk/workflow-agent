@@ -146,14 +146,15 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     if (opts["--fill"] && opts["--fill-non-interactive"]) throw new UsageError("the argument '--fill' cannot be used with '--fill-non-interactive'");
     if (opts["--fill"]) throw "`--fill` requires a terminal; use `--fill-non-interactive` to read same-named environment variables";
     if (!/^[a-z0-9._-]{1,64}$/.test(opts["--draft"] ?? "default")) throw new UsageError("draft key must be 1-64 characters a-z, 0-9, '.', '_' or '-'");
-    const source = opts["--deployment"];
     const empty = opts["--empty-deployment"] === true;
+    // PORT: stage.rs: like push, ./deployment.toml is staged by default; without it the draft's deployment is kept.
+    const source = opts["--deployment"] ?? (!empty && readPolicy(interp, "deployment.toml") !== null ? "deployment.toml" : undefined);
     const description = opts["--description"] ?? null;
     const configPath = opts["--app-config"] ?? APP_POLICY_FILE;
     if (source !== undefined && empty) throw new UsageError("the argument '--deployment <DEPLOYMENT>' cannot be used with '--empty-deployment'");
     const existing = source !== undefined && DEPLOYMENT_ID.test(source);
     if ((source === undefined || existing) && !empty && description !== null) throw "`--description` requires a deployment manifest or `--empty-deployment`";
-    let prepared = source === undefined || existing ? null : prepareManifest(interp, source);
+    const prepared = source === undefined || existing ? null : prepareManifest(interp, source);
     const policy = readPolicy(interp, configPath);
     if (policy === null && opts["--app-config"] !== undefined) throw `Cannot read app config ${configPath}: No such file or directory`;
     const configured = policy === null ? null : appConfig(policy, configPath).appName;
@@ -166,17 +167,12 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     const variables = Object.fromEntries(exportedEnv(interp));
     const explicit = explicitValues(opts["--env"] ?? [], variables);
     if (policy === null && source === undefined && !empty && !opts["--fill-non-interactive"] && explicit.length === 0) {
-        throw "Nothing to stage: ./app.toml not found; pass --app-config, --deployment or values";
+        throw "Nothing to stage: ./app.toml and ./deployment.toml not found; pass --app-config, --deployment or values";
     }
     const { app: current } = ensureApp(name, cloud, globals, out, () => {
         if (existing) throw `App ${name} does not exist, so it has no deployment to stage`;
         // PORT: stage.rs: applying a new app's draft brings up the whole app.
-        if (prepared === null && !empty) {
-            if (readPolicy(interp, "deployment.toml") === null) {
-                throw `App ${name} does not exist and ./deployment.toml was not found; pass \`--deployment PATH\` or \`--empty-deployment\``;
-            }
-            prepared = prepareManifest(interp, "deployment.toml");
-        }
+        if (prepared === null && !empty) throw `App ${name} does not exist and ./deployment.toml was not found; pass \`--deployment PATH\` or \`--empty-deployment\``;
     });
     const context = {
         interp, out, verbose: globals.verbose,
