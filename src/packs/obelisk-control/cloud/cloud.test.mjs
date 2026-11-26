@@ -346,7 +346,7 @@ test("cloud status shows the account's plan, hold, apps and allowances", async (
     } });
     const result = await run(["status"], "", POLICY);
     assert.equal(result.exit_code, 0, result.stderr);
-    assert.equal(result.stderr, "Hobby plan, $15 per month\n"
+    assert.equal(result.stderr, "Hobby plan\n"
         + "Apps stopped: Writes and lists used up.\n"
         + "\nApps (2 of 4):\n  demo: stopped\n  old: disabled\n"
         + "\nAllowances this month:\n"

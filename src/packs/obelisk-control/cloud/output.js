@@ -207,7 +207,7 @@ function draftNotes(draft) {
 
 // PORT: output.rs's `account`: plan, hold, apps, this month's allowances and the latest events.
 function account(value) {
-    let out = `${text(value?.plan, "name", "Unknown")} plan, $${JSON.stringify(value?.plan?.price_usd ?? null)} per month\n`;
+    let out = `${text(value?.plan, "name", "Unknown")} plan\n`;
     if (value?.hold != null) out += `Apps stopped: ${text(value.hold, "message", "the account is on hold")}\n`;
     const apps = Array.isArray(value?.apps) ? value.apps : [];
     out += `\nApps (${apps.length} of ${JSON.stringify(value?.apps_allowed ?? null)}):\n`;
