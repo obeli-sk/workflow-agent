@@ -2091,12 +2091,12 @@ Commands:
   pull        Write the app's app.toml, active deployment.toml and source files (fetched on first read)
                 [-o|--output DIR] [-f|--force] [--include-generated-metadata]
   new         Create and start a bare app running an empty deployment, failing when the name exists; configure it with stage or push
-                [-a APP_CONFIG] [VALUES] [--command-id ID]
+                [--command-id ID]
   status      Show the app's state, endpoints, Machine and API health, and your drafts [-a APP_CONFIG]
   events      List recent lifecycle and Machine events, newest first [-n LIMIT]
   stage       Stage app.toml, values and optionally a deployment in a draft, creating a missing app; never applies
                 [-a APP_CONFIG] [--draft KEY] [-d DEPLOYMENT | --empty-deployment] [--description TEXT] [VALUES]
-                Without -d or --empty-deployment the draft's staged deployment is kept
+                -d defaults to ./deployment.toml if present, otherwise the draft's staged deployment is kept
   unstage     Discard a draft and its staged changes [--draft KEY]
   push        Publish the local project, creating or configuring the app and activating its deployment
                 [-a APP_CONFIG] [-d DEPLOYMENT | --empty-deployment] [--description TEXT] [VALUES]
