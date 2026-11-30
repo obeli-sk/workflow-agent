@@ -40,7 +40,7 @@ test("discovery works without a configured catalog and supplies the picker and L
         assert.equal(JSON.parse(options.body).model, "codex/discovered");
         return response({ choices: [{ message: { content: "hello" }, finish_reason: "stop" }] });
     }, async () => {
-        assert.deepEqual((await loadModels()).models, [{ id: "codex/discovered", label: "Discovered", api_type: "openai-chat-completions" }]);
+        assert.deepEqual((await loadModels()).models, [{ id: "codex/discovered", label: "Discovered", api_type: "openai-chat-completions", apis: [] }]);
         const result = await completion("", JSON.stringify([{ role: "user", content: [{ type: "text", text: "hi" }] }]), "[]", "codex/discovered", "", []);
         assert.equal(JSON.parse(result.reply.content_json)[0].text, "hello");
         assert.equal(calls[0].url, "http://llm.test/v1/models");
@@ -80,6 +80,22 @@ test("discovered models default to chat completions and take the selected API", 
         assert.equal((await resolveModel("gpt-6-luna")).api_type, "openai-chat-completions");
         assert.equal((await resolveModel("gpt-6-luna", "openai-responses")).api_type, "openai-responses");
         await assert.rejects(resolveModel("gpt-6-luna", "bogus"), /api must be one of/);
+    });
+});
+
+test("advertised gateway APIs choose the default API unless configured or selected", async () => {
+    const configured = [{ id: "pinned", api_type: "openai-chat-completions" }];
+    await withEndpoint(JSON.stringify(configured), async () => response({ data: [
+        { id: "claude-x", obelisk_apis: ["future_api", "anthropic_messages", "openai_chat"] },
+        { id: "pinned", obelisk_apis: ["openai_responses"] },
+        { id: "unknown", obelisk_apis: ["future_api"] },
+    ] }), async () => {
+        const claude = await resolveModel("claude-x");
+        assert.equal(claude.api_type, "anthropic-messages");
+        assert.deepEqual(claude.apis, ["anthropic-messages", "openai-chat-completions"]);
+        assert.equal((await resolveModel("claude-x", "openai-chat-completions")).api_type, "openai-chat-completions");
+        assert.equal((await resolveModel("pinned")).api_type, "openai-chat-completions");
+        assert.equal((await resolveModel("unknown")).api_type, "openai-chat-completions");
     });
 });
 

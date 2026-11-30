@@ -3,6 +3,11 @@ import { withTimeout } from "./with-timeout.js";
 const MODELS_TIMEOUT_MS = 10_000;
 
 export function configuredModels() {
+    return agentModels().map((entry) => ({ ...entry, api_type: entry.api_type || DEFAULT_API }));
+}
+
+// AGENT_MODELS entries as written, so an explicit api_type can be told from the default.
+function agentModels() {
     const raw = process.env.AGENT_MODELS;
     if (!raw || !raw.trim()) throw new Error("AGENT_MODELS is not configured");
     let catalog;
@@ -13,14 +18,25 @@ export function configuredModels() {
         if (!entry || typeof entry.id !== "string" || !entry.id) {
             throw new Error(`AGENT_MODELS[${index}] has no string id`);
         }
-        return { ...entry, label: entry.label || entry.id, api_type: entry.api_type || DEFAULT_API };
+        return { ...entry, label: entry.label || entry.id };
     });
 }
 
-// The model list does not say which API a model speaks, so nothing is guessed from it: the
-// session's explicit choice wins, then the AGENT_MODELS entry, then chat completions.
+// A model's API: the session's explicit choice wins, then the AGENT_MODELS entry, then the first
+// supported API the Obelisk LLM gateway advertises in `obelisk_apis`, then chat completions.
 export const APIS = ["openai-chat-completions", "openai-responses", "anthropic-messages"];
 const DEFAULT_API = "openai-chat-completions";
+const GATEWAY_APIS = {
+    openai_chat: "openai-chat-completions",
+    openai_responses: "openai-responses",
+    anthropic_messages: "anthropic-messages",
+};
+
+// Supported APIs advertised for a discovered model, preferred first.
+function advertisedApis(model) {
+    if (!Array.isArray(model.obelisk_apis)) return [];
+    return [...new Set(model.obelisk_apis.map((api) => GATEWAY_APIS[api]).filter(Boolean))];
+}
 
 // LLM_BASE_URL is the endpoint up to `/v1`, including any gateway prefix,
 // e.g. "https://openrouter.ai/api"; it is also the allowed_host url_prefix.
@@ -33,7 +49,7 @@ export function llmEndpoint() {
 export async function loadModelCatalog() {
     let configured = [];
     let configurationError;
-    try { configured = configuredModels(); }
+    try { configured = agentModels(); }
     catch (error) { configurationError = error; }
     const base = llmEndpoint();
     if (base) {
@@ -52,11 +68,13 @@ export async function loadModelCatalog() {
                 if (discovered.length) {
                     return discovered.map((model) => {
                         const prior = configured.find((entry) => (entry.wire_model || entry.id) === model.id);
+                        const apis = advertisedApis(model);
                         return {
                             ...prior,
                             id: prior?.id || model.id,
                             label: model.display_name || prior?.label || model.id,
-                            api_type: prior?.api_type || DEFAULT_API,
+                            api_type: prior?.api_type || apis[0] || DEFAULT_API,
+                            apis,
                             wire_model: model.id,
                             is_default: !!model.is_default,
                         };
@@ -66,7 +84,7 @@ export async function loadModelCatalog() {
         } catch (_) {}
     }
     if (configurationError) throw configurationError;
-    return configured;
+    return configured.map((entry) => ({ ...entry, api_type: entry.api_type || DEFAULT_API }));
 }
 
 export async function resolveModel(model, api) {

@@ -2129,6 +2129,15 @@ async function loadModels() {
     const models = Array.isArray(data.models) ? data.models : [];
     sel.innerHTML = models.map((m) =>
       '<option value="' + esc(m.id) + '">' + esc(m.label || m.id) + '</option>').join('');
+    // The default api option names the API the selected model resolves to.
+    const showDefaultApi = () => {
+      const option = document.querySelector('#new-api option[value=""]');
+      const model = models.find((m) => m.id === sel.value);
+      const api = model && document.querySelector('#new-api option[value="' + CSS.escape(model.api_type || '') + '"]');
+      if (option) option.textContent = 'api: ' + (api ? api.textContent : 'default');
+    };
+    sel.addEventListener('change', showDefaultApi);
+    showDefaultApi();
   } catch (_) { /* leave the select empty; submit sends no backend override */ }
 }
 
