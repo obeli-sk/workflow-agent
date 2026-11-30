@@ -26,16 +26,14 @@ each new app.
 ### 2. Create a cloud token and push the app
 
 Create a dedicated account-wide token so Workflow Agent can manage cloud apps.
-Use your saved default cloud account's expiry and pass the token to the app as
-a secret. The Obelisk CLI uses your saved account to authenticate the push.
+It inherits the expiry of your saved default cloud login. Pass the token to the
+app as a secret. The Obelisk CLI uses your saved account to authenticate the push.
 
 ```sh
 CLOUD_ACCOUNT=$(obelisk cloud auth status --json | jq -ec '.accounts[] | select(.default)')
-LOGIN_EXPIRY=$(printf '%s\n' "$CLOUD_ACCOUNT" | jq -er '.expires_at')
 TOKEN_DIR=$(mktemp -d)
 TOKEN_FILE="$TOKEN_DIR/token"
-obelisk cloud token new --name "$APP_NAME" --expires-at "$LOGIN_EXPIRY" \
-  --token-file "$TOKEN_FILE"
+obelisk cloud token new --name "$APP_NAME" --output "$TOKEN_FILE"
 ```
 
 On public Obelisk Cloud, the TOML configs supply the default API URL
