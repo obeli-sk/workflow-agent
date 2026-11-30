@@ -188,7 +188,7 @@ JS example apps from the [app catalog](https://obeli.sk/docs/latest/apps/) and t
 `/workspace/github/<name>`. Override the list with `APPS_JSON`:
 
 ```sh
-export APPS_JSON='[{"name":"demo-playwright","repo":"demo-playwright","ref":"main"}]'
+export APPS_JSON='[{"name":"demo-tutorial","repo":"demo-tutorial","ref":"main"}]'
 ```
 
 Each entry is `{name, repo}` plus optional `owner` (default `obeli-sk`), `ref`
