@@ -220,11 +220,6 @@ test("provisioner commands forward args, policy and OBELISK_APP_NAME", () => {
     assert.deepEqual(cloud.runs[0], {
         args: words("app env set MODE prod --app demo"), stdin: "", appToml: policy, fillEnv: null,
     });
-
-    // A fill passes only the declared env, never the secret's same-named variable.
-    out = run(i, "cloud app new --fill-non-interactive", cloud);
-    assert.equal(out.exitCode, 0, out.stderr);
-    assert.deepEqual(JSON.parse(cloud.creates[0].body), { app_toml: policy, env: { MODE: "prod" }, secrets: {} });
 });
 
 test("cloud app push uploads without switching, then finishes with its id", () => {
@@ -296,6 +291,13 @@ test("cloud app stage creates a missing app bare, submits, then edits one captur
     const emptyId = empty.calls.find((call) => call.method === "PUT").path.slice("/v1/deployments/".length);
     assert.equal(JSON.parse(empty.draftRequests.at(-1).body).deployment_id, emptyId);
 
+    // Like push, ./deployment.toml is staged by default for an existing app too.
+    const defaulted = fakeCloud({ "GET /api/v1/apps/demo": ok({ status: "running" }), "PUT /v1/deployments/*": { status: 201, body: "" } });
+    assert.equal(run(i, "cloud app stage", defaulted).exitCode, 0);
+    const defaultId = defaulted.calls.find((call) => call.method === "PUT").path.slice("/v1/deployments/".length);
+    assert.equal(JSON.parse(defaulted.draftRequests.at(-1).body).deployment_id, defaultId);
+    assert.equal(defaulted.creates.length, 0);
+
     // A failed submission stages nothing.
     const failed = fakeCloud({ "GET /api/v1/apps/demo": ok({ status: "running" }), "PUT /v1/deployments/*": { status: 500, body: "boom" } });
     const refused = run(i, "cloud app stage -d deployment.toml", failed);
@@ -308,12 +310,18 @@ test("cloud app stage creates a missing app bare, submits, then edits one captur
     assert.match(run(i, "cloud app stage --app other -d deployment.toml", other).stderr, /app\.toml is for app `demo`, but the selected app is `other`/);
     assert.equal(other.calls.length + other.runs.length, 0);
 
-    // Without a deployment, stage still creates the app outside cloud.run.
-    const plain = fakeCloud();
+    // A new app stages ./deployment.toml by default, so applying the draft brings up the whole app.
+    const plain = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
     assert.equal(run(i, "cloud app stage", plain).exitCode, 0);
     assert.deepEqual(plain.runs, []);
-    assert.deepEqual(plain.draftRequests.map(({ section }) => section), [["config"]]);
+    assert.deepEqual(plain.draftRequests.map(({ section }) => section), [["config"], ["deployment"]]);
     assert.equal(plain.creates.length, 1);
+
+    // Without a deployment, a missing app is not created.
+    i.vfs.remove("/workspace/app/deployment.toml");
+    const nothing = fakeCloud();
+    assert.match(run(i, "cloud app stage", nothing).stderr, /\.\/deployment\.toml was not found; pass `--deployment PATH` or `--empty-deployment`/);
+    assert.equal(nothing.creates.length, 0);
 
     for (const args of ["cloud app stage -d deployment.toml --empty-deployment", "cloud app stage --description x"]) {
         assert.notEqual(run(i, args, fakeCloud()).exitCode, 0, args);
@@ -371,9 +379,11 @@ test("push preserves browser settings and does not fill an integration-supplied 
     const cloud = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
     const result = run(i, "cloud app push --empty-deployment --fill-non-interactive", cloud);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(cloud.draftRequests[0].body, policy);
-    assert.ok(!cloud.draftRequests.some(({ section }) => section[0] === "env"));
-    assert.deepEqual(appConfig(cloud.draftRequests[0].body).cloud.integrations.browser.allowed_hosts, ["https://app.example.com"]);
+    // The new app is created with its config, so the draft carries only the deployment.
+    const created = JSON.parse(cloud.creates[0].body);
+    assert.deepEqual(created, { app_toml: policy, env: {}, secrets: {} });
+    assert.deepEqual(cloud.draftRequests.map(({ section }) => section), [["deployment"]]);
+    assert.deepEqual(appConfig(created.app_toml).cloud.integrations.browser.allowed_hosts, ["https://app.example.com"]);
 });
 
 test("cloud app push --empty-deployment and deployment submit --empty skip deployment.toml", () => {
@@ -505,7 +515,9 @@ test("cloud app push forwards --env with only the named variables and applies it
     const out = run(i, "cloud app push --env MODE --env REGION=eu", cloud);
     assert.equal(out.exitCode, 0, out.stderr);
     assert.match(cloud.opens[0].key, /^push-[0-9a-z]{26}$/);
-    assert.deepEqual(cloud.draftRequests.filter(({ section }) => section[0] === "env").map(({ section, body }) => [section[1], JSON.parse(body).value]), [["MODE", "prod"], ["REGION", "eu"]]);
+    // A new app gets its values with the creation request.
+    assert.deepEqual(JSON.parse(cloud.creates[0].body).env, { MODE: "prod", REGION: "eu" });
+    assert.ok(!cloud.draftRequests.some(({ section }) => section[0] === "env"));
     assert.equal(cloud.lastCommandDraftId, 1);
 
     i.vfs.writeFile("/workspace/app/app.toml", 'app_name = "demo"\n[secrets]\nAPI_KEY = {}\n[public_env]\nOTHER = {}\n');
@@ -528,18 +540,21 @@ test("cloud app push discards its draft when the submission fails", () => {
     assert.equal(cloud.commands.length, 0);
 });
 
-test("cloud app new captures explicit env in its immutable creation request", () => {
-    const i = interp("/workspace", { OBELISK_APP_NAME: "demo", MODE: "prod", API_KEY: "s3cret", OTHER: "x" });
-    i.vfs.writeFile("/workspace/app.toml", 'app_name = "demo"\n');
+test("cloud app new creates a bare app named by app.toml despite required values", () => {
+    const i = interp("/workspace");
+    i.vfs.writeFile("/workspace/app.toml", 'app_name = "demo"\n[public_env]\nMODE = {}\n[secrets]\nAPI_KEY = {}\n');
     const cloud = fakeCloud();
-    const out = run(i, "cloud app new --env MODE --env REGION=eu", cloud);
+    const out = run(i, "cloud app new", cloud);
     assert.equal(out.exitCode, 0, out.stderr);
     assert.equal(cloud.runs.length, 0);
-    assert.deepEqual(JSON.parse(cloud.creates[0].body), { app_toml: 'app_name = "demo"\n', env: { MODE: "prod", REGION: "eu" }, secrets: {} });
+    assert.deepEqual(JSON.parse(cloud.creates[0].body), { app_toml: 'app_name = "demo"\n' });
     assert.match(cloud.creates[0].commandId, /^E_[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+    for (const flag of ["-a app.toml", "--env MODE=x", "--fill-non-interactive"]) {
+        assert.equal(run(i, `cloud app new ${flag}`, fakeCloud()).exitCode, 2, flag);
+    }
 });
 
-test("cloud app new recovers a lost command response before rebuilding its inputs", () => {
+test("cloud app new retries a lost creation under the same command ID", () => {
     const i = interp();
     i.vfs.writeFile("/workspace/app.toml", 'app_name = "demo"\n');
     const cloud = fakeCloud();
@@ -551,23 +566,17 @@ test("cloud app new recovers a lost command response before rebuilding its input
     const { commandId } = cloud.creates[0];
     assert.equal(failed.exitCode, 1);
     assert.ok(failed.stderr.includes(`obelisk cloud app new --app demo --command-id ${commandId}`));
-    i.vfs.writeFile("/workspace/app.toml", 'app_name = "demo"\n[public_env]\nMODE = {}\n');
-    const recovered = fakeCloud({ [`GET /api/v1/commands/${commandId}`]: ok({ app_name: "demo", status: "running" }) });
-    const result = run(i, `cloud app new --app demo --command-id ${commandId} --json --env MODE`, recovered);
+    const recovered = fakeCloud();
+    const result = run(i, `cloud app new --app demo --command-id ${commandId} --json`, recovered);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).app_name, "demo");
-    assert.equal(recovered.creates.length, 0);
-    assert.deepEqual(recovered.calls.map((call) => call.path), [`/api/v1/commands/${commandId}`]);
+    assert.deepEqual(recovered.creates, [{ body: JSON.stringify({ app_toml: 'app_name = "demo"\n' }), commandId }]);
 });
 
 test("creation validates the selected config and required values before submitting", () => {
     const i = interp("/workspace/app", { MODE: "prod", API_KEY: "secret" });
     i.vfs.writeFile("/workspace/app/deployment.toml", "");
     for (const [policy, args, error] of [
-        ['app_name = "other"\n', "cloud app new --app demo -a app.toml", /is for app `other`/],
-        ['app_name = "demo"\n[public_env]\nMODE = {}\n', "cloud app new", /Missing required configuration: env MODE/],
         ['app_name = "demo"\n[public_env]\nMODE = {}\n', "cloud app push", /Missing required configuration: env MODE/],
-        ['app_name = "demo"\n[secrets]\nAPI_KEY = {}\n', "cloud app new --fill-non-interactive", /requires secret\(s\) API_KEY/],
         ['app_name = "demo"\n[secrets]\nAPI_KEY = {}\n', "cloud app push --fill-non-interactive", /requires secret\(s\) API_KEY/],
     ]) {
         i.vfs.writeFile("/workspace/app/app.toml", policy);

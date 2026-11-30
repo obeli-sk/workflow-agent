@@ -83,13 +83,16 @@ reuses the named draft and stages config, values and the submitted deployment ID
 An existing `Dep_` ID is staged without a submission, and without app.toml the
 draft keeps its config. A failed upload leaves the draft untouched. Stage permits
 missing values so the user can fill them later, and never applies. Without `-d`
-or `--empty-deployment`, the draft keeps its already-staged deployment, matching
-the Obelisk CLI.
+or `--empty-deployment` it stages `./deployment.toml` like push, or, when that
+file is absent, keeps the draft's deployment, matching the Obelisk CLI; a missing
+app is then not created.
 
 `cloud app push [-a app.toml] [-d deployment.toml | --empty-deployment]
 [--env NAME[=VALUE]]... [--fill-non-interactive]` generates its unique draft label
 in the workflow, captures the applied revision, opens the draft, stages config
-and values, and checks required values before uploading. It then uploads, stages
+and values, and checks required values before uploading. A missing app is
+created with its config and values instead, so the draft carries only the
+deployment and the apply just switches to it. It then uploads, stages
 the deployment ID, and applies through `command`. Cleanup happens only after a
 request exhausts its retries or a permanent preparation error occurs, and uses
 the captured draft ID. Failed applies leave their draft for inspection.
@@ -105,10 +108,10 @@ preconditions, reusable draft creation and its explicit parent revision.
 
 ## Other commands
 
-`cloud app new [--command-id ID]` captures its initial public values in the
-workflow and uses `create`. With an explicit ID, it first reads
-`GET /v1/commands/ID`, recovering a result before rebuilding inputs from files
-or environment that might have changed.
+`cloud app new [--command-id ID]` creates a bare app (only `app_name`, from
+`--app`, `OBELISK_APP_NAME` or `./app.toml`) with `create` and fails when the
+name exists. Retrying with the same ID replays the accepted creation.
+Configuration and values are staged with `stage` or `push`.
 
 `cloud app apply|enable|disable|delete [--command-id ID]` builds its request in
 the workflow and uses `command`. Apply reads the selected draft (default
