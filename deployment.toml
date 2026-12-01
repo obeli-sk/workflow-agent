@@ -111,7 +111,8 @@ url_prefix = "${BROWSER_URL:-http://browser-disabled.invalid}"
 url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps)?)?$"
 methods = ["GET", "POST", "DELETE"]
 
-# Emails the app owner through the cloud's email integration (Postmark's POST /email).
+# Emails the app owner through the cloud's email integration (Resend's POST /emails).
+# The cloud dedups a retried send from the same execution, so transient failures retry.
 [[activity_js]]
 name = "program_email"
 ffqn = "obelisk-agent:programs/program.email"
@@ -121,12 +122,10 @@ params = [
 ]
 return_type = "result<record { stdout: string, stderr: string, exit-code: u32 }, string>"
 location = "src/activity/email.js"
-# A send whose response was lost must not be repeated automatically.
-max_retries = 0
 env_vars = [{ key = "EMAIL_URL", value = "${EMAIL_URL:-}" }]
 [[activity_js.allowed_host]]
 url_prefix = "${EMAIL_URL:-http://email-disabled.invalid}"
-url_regex_suffix = "/email$"
+url_regex_suffix = "/emails$"
 methods = ["POST"]
 
 # --- Docs: rendered llms.txt over the curl program ----------------------------

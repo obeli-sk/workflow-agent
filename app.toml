@@ -58,7 +58,7 @@ methods = ["GET", "POST", "DELETE"]
 # Email to the app owner
 [[outbound_http.allowed_host]]
 url_prefix = "${EMAIL_URL:-http://email-disabled.invalid}"
-url_regex_suffix = "/email$"
+url_regex_suffix = "/emails$"
 methods = ["POST"]
 
 # Agent's own instance. These mirror the components' declarations in

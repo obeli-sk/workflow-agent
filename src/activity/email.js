@@ -1,5 +1,7 @@
 // `email`: sends a message to the app owner through the cloud's email integration, a
-// Postmark-compatible `POST {EMAIL_URL}/email`. The cloud fixes sender and recipient.
+// Resend-compatible `POST {EMAIL_URL}/emails`. The cloud fixes sender and recipient, and
+// dedups a retried send from the same execution, so transient failures are thrown and left
+// to the activity's retries.
 class UsageError extends Error {}
 
 const HELP = `usage: email --subject SUBJECT [--html] [BODY]
@@ -14,14 +16,9 @@ export default async function email(stdin, args) {
         const message = parse(stdin, args);
         const base = process.env["EMAIL_URL"]?.trim();
         if (!base) return output("", 1, "email: disabled; configure cloud.integrations email and EMAIL_URL\n");
-        const response = await fetch(base.replace(/\/$/, "") + "/email", {
+        const response = await fetch(base.replace(/\/$/, "") + "/emails", {
             method: "POST",
-            headers: {
-                "content-type": "application/json",
-                accept: "application/json",
-                // The integration supplies the real token.
-                "x-postmark-server-token": "integration",
-            },
+            headers: { "content-type": "application/json", accept: "application/json" },
             body: JSON.stringify(message),
             redirect: "error",
         });
@@ -32,13 +29,17 @@ export default async function email(stdin, args) {
         } catch {
             body = null;
         }
-        if (!response.ok || body?.ErrorCode) {
-            const detail = body?.Message ? `${body.Message} (code ${body.ErrorCode})` : text;
-            return output("", 1, `email: HTTP ${response.status}: ${detail}\n`);
+        const detail = body?.message ? `${body.message} (${body.name})` : text;
+        // In flight elsewhere, rate limited, or a server error: retry the activity.
+        if (response.status === 409 && body?.name === "concurrent_idempotent_requests"
+            || response.status === 429 || response.status >= 500) {
+            throw new Error(`HTTP ${response.status}: ${detail}`);
         }
-        return output(`${body?.MessageID ?? ""}\n`);
+        if (!response.ok) return output("", 1, `email: HTTP ${response.status}: ${detail}\n`);
+        return output(`${body?.id ?? ""}\n`);
     } catch (error) {
-        return output("", error instanceof UsageError ? 2 : 1, `email: ${error.message ?? error}\n`);
+        if (!(error instanceof UsageError)) throw error;
+        return output("", 2, `email: ${error.message}\n`);
     }
 }
 
@@ -68,7 +69,7 @@ function parse(stdin, args) {
     if (rest.length > 1) throw new UsageError(`quote the body as one argument or pipe it on stdin\n${HELP}`);
     const body = rest.length && rest[0] !== "-" ? rest[0] : stdin;
     if (!body.trim()) throw new UsageError(`empty body; pass BODY or pipe it on stdin\n${HELP}`);
-    return { Subject: subject, [html ? "HtmlBody" : "TextBody"]: body };
+    return { subject, [html ? "html" : "text"]: body };
 }
 
 function output(stdout, exit_code = 0, stderr = "") {

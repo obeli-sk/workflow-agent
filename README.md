@@ -222,8 +222,9 @@ Background jobs (`&`, `jobs`, `wait`) are not supported.
 The `email` integration in `app.toml` gives sessions an `email` command that
 mails the app owner, e.g. to report a finished long task. The cloud supplies
 `EMAIL_URL`; the sender is `<app_name>@obelisk.works` and the recipient is the
-account's email. Locally, point `EMAIL_URL` at any Postmark-compatible
-`POST /email` endpoint, or leave it unset to hide the command.
+account's email. The cloud dedups a retried send, so transient failures are
+retried automatically. Locally, point `EMAIL_URL` at any Resend-compatible
+`POST /emails` endpoint, or leave it unset to hide the command.
 
 ```sh
 email --subject "Nightly build" "All 412 tests pass."
