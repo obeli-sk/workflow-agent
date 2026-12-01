@@ -7,6 +7,8 @@ memory.mib = 512
 llm = { type = "llm", env = "LLM_BASE_URL" }
 # /workspace/github/* mounts read through the account's GitHub integration proxy.
 github = { type = "github", env = "GITHUB_API_URL" }
+# The agent's `email` command sends to the app owner's account email.
+email = { type = "email", env = "EMAIL_URL" }
 
 # Uncomment and choose allowed destinations to enable the agent's browser command.
 # [cloud.integrations.browser]
@@ -36,6 +38,7 @@ OBELISK_API_URL = { type = "internal", source = "api-url" }
 AGENT_MODELS = { optional = true }
 GITHUB_API_URL = { optional = true }
 BROWSER_URL = { optional = true }
+EMAIL_URL = { optional = true }
 LLM_BASE_URL = {}
 OBELISK_UI_URL = { type = "internal", source = "webui-url" }
 OBELISK_CLOUD_API_URL = { optional = true }
@@ -51,6 +54,12 @@ methods = ["GET"]
 url_prefix = "${BROWSER_URL:-http://browser-disabled.invalid}"
 url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps)?)?$"
 methods = ["GET", "POST", "DELETE"]
+
+# Email to the app owner
+[[outbound_http.allowed_host]]
+url_prefix = "${EMAIL_URL:-http://email-disabled.invalid}"
+url_regex_suffix = "/email$"
+methods = ["POST"]
 
 # Agent's own instance. These mirror the components' declarations in
 # deployment.toml one-for-one rather than being consolidated into one

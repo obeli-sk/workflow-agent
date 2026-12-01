@@ -14,6 +14,7 @@ test-js:
   node --test src/webhook/lib/watch.test.js
   node --test src/activity/curl.test.js
   node --test src/activity/browser.test.js
+  node --test src/activity/email.test.js
   node --test src/activity/chat.test.js
   node --test src/activity/github-contents.test.js
   node --test src/activity/config-discover.test.js

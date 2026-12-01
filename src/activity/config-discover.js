@@ -115,15 +115,23 @@ function parentOf(executionId) {
     return dot === -1 ? null : executionId.slice(0, dot);
 }
 
+const EMAIL_FFQN = "obelisk-agent:programs/program.email";
+
+// `programs` without the optional program unless enabled, then with it appended unless the
+// registry already names it.
+function optionalProgram(programs, enabled, program) {
+    const kept = enabled ? programs : programs.filter((p) => p.name !== program.name && p.ffqn !== program.ffqn);
+    return enabled && !programs.some((p) => p.name === program.name) ? [...kept, program] : kept;
+}
+
 export default async function discover(executionId, backend, effort, name, api) {
     const obeliskVersion = (process.env["OBELISK_VERSION"] ?? "").trim() || "latest";
     const browserFfqn = "obelisk-agent:programs/program.browser";
     const programs = parseRegistry("PROGRAMS_JSON", parseProgram);
     const browserEnabled = Boolean(process.env["BROWSER_URL"]?.trim());
-    const availablePrograms = browserEnabled ? programs : programs.filter((program) => program.name !== "browser" && program.ffqn !== browserFfqn);
-    if (browserEnabled && !programs.some((program) => program.name === "browser")) {
-        availablePrograms.push({ name: "browser", ffqn: browserFfqn, description: "control headless browser sessions; run browser --help" });
-    }
+    const emailEnabled = Boolean(process.env["EMAIL_URL"]?.trim());
+    const withBrowser = optionalProgram(programs, browserEnabled, { name: "browser", ffqn: browserFfqn, description: "control headless browser sessions; run browser --help" });
+    const availablePrograms = optionalProgram(withBrowser, emailEnabled, { name: "email", ffqn: EMAIL_FFQN, description: "email the app owner: email --subject SUBJECT [--html] [BODY]; BODY defaults to stdin" });
     return {
         max_steps: parseMaxSteps(process.env["MAX_STEPS"]),
         programs: availablePrograms,

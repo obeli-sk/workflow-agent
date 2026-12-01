@@ -207,6 +207,7 @@ Besides those, the shell provides:
 - `obelisk cloud ...`: the apps in the cloud (see above).
 - `curl`: GET-only, limited to the Obelisk docs and the apps' webhooks.
 - `browser`: optional headless browser control (see below).
+- `email`: optional email to the app owner (see below).
 - `chat`: other sessions (see below).
 - `mount`: what is mounted where.
 
@@ -215,6 +216,19 @@ Besides those, the shell provides:
   newline. The question and answer stay in the timeline after submission.
 
 Background jobs (`&`, `jobs`, `wait`) are not supported.
+
+## Email
+
+The `email` integration in `app.toml` gives sessions an `email` command that
+mails the app owner, e.g. to report a finished long task. The cloud supplies
+`EMAIL_URL`; the sender is `<app_name>@obelisk.works` and the recipient is the
+account's email. Locally, point `EMAIL_URL` at any Postmark-compatible
+`POST /email` endpoint, or leave it unset to hide the command.
+
+```sh
+email --subject "Nightly build" "All 412 tests pass."
+just test 2>&1 | email --subject "Test log"
+```
 
 ## Browser control
 

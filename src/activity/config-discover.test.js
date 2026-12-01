@@ -4,7 +4,7 @@ import discover from "./config-discover.js";
 
 // Isolate each test from whatever the real environment (or a prior test)
 // left behind; config-discover.js reads these lazily on every call.
-const ENV_KEYS = ["MAX_STEPS", "PROGRAMS_JSON", "APPS_JSON", "OBELISK_VERSION", "APP_NAME", "BROWSER_URL"];
+const ENV_KEYS = ["MAX_STEPS", "PROGRAMS_JSON", "APPS_JSON", "OBELISK_VERSION", "APP_NAME", "BROWSER_URL", "EMAIL_URL"];
 
 function withEnv(overrides, fn) {
     const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -55,6 +55,17 @@ test("browser registration follows BROWSER_URL, including registry overrides", a
     const explicit = await withEnv({ BROWSER_URL: "http://127.0.0.1:9195", PROGRAMS_JSON: JSON.stringify([browser]) }, () => discover("E_1", "", "", null));
     assert.deepEqual(explicit.programs, [browser]);
     assert.ok(explicit.prompt_tail.includes("# Browser control"));
+});
+
+test("email registration follows EMAIL_URL", async () => {
+    const curl = { name: "curl", ffqn: "ns:programs/program.curl", description: "fetch" };
+    const email = { name: "email", ffqn: "obelisk-agent:programs/program.email", description: "mail" };
+    const disabled = await withEnv({ PROGRAMS_JSON: JSON.stringify([curl, email]) }, () => discover("E_1", "", "", null));
+    assert.deepEqual(disabled.programs, [curl]);
+    const enabled = await withEnv({ EMAIL_URL: "http://127.0.0.1:9191", PROGRAMS_JSON: JSON.stringify([curl]) }, () => discover("E_1", "", "", null));
+    assert.deepEqual(enabled.programs.map((program) => program.name), ["curl", "email"]);
+    const explicit = await withEnv({ EMAIL_URL: "http://127.0.0.1:9191", PROGRAMS_JSON: JSON.stringify([email]) }, () => discover("E_1", "", "", null));
+    assert.deepEqual(explicit.programs, [email]);
 });
 
 test("discover's prompt_tail renders the static sections then This session, with identity and parent", async () => {
