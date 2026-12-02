@@ -277,8 +277,9 @@ Locally, `just serve` starts
 [obelisknet-local](https://github.com/obeli-sk/obelisknet-local), the cloud's
 browser service with the same Lightpanda release, when it is on `PATH` (the dev
 shell provides it on x86_64 Linux) and `BROWSER_URL` is unset. `server.toml`
-serves the `debug` server on `127.0.0.1:9092` and adds the calling execution's
-ID to requests to the service. Export the same `OBELISK_API_TOKEN` to the server
+serves the `debug` server on `127.0.0.1:9092`, which the service reads as the
+only destination of debug sessions, and adds the calling execution's ID to
+requests to the service. Export the same `OBELISK_API_TOKEN` to the server
 and the service to see denied requests as system events.
 
 ## Sessions talking to each other: `chat`

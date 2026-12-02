@@ -18,9 +18,10 @@ type = "browser"
 env = "BROWSER_URL"
 max_sessions = 2
 
-# Debug sessions (`browser session create --debug`) may use the agent's own UI on the debug server.
+# Debug sessions (`browser session create --debug`) may use the agent's own UI on the debug server,
+# whose address the host decides.
 [[cloud.integrations.browser.allowed_host]]
-url_prefix = "http://127.0.0.1:9092/"
+url_prefix = "${DEBUG_BASE_URL}/"
 methods = ["GET", "POST"]
 
 # What normal sessions may load: same keys as [[outbound_http.allowed_host]], without secrets.

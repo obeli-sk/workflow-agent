@@ -7,7 +7,7 @@ export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PE
 
 if [[ -z "${BROWSER_URL:-}" ]] && command -v obelisknet-local >/dev/null; then
   export BROWSER_URL=http://127.0.0.1:9195
-  obelisknet-local browser --app app.toml &
+  obelisknet-local browser --app app.toml --server-config server.toml &
   browser=$!
   trap 'kill $browser 2>/dev/null; wait $browser' EXIT
 fi
