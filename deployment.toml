@@ -50,6 +50,7 @@ env_vars = [
   { key = "APP_NAME", value = "${APP_NAME}" },
   { key = "MAX_STEPS", value = "${MAX_STEPS:-40}" },
   { key = "BROWSER_URL", value = "${BROWSER_URL:-}" },
+  { key = "DEBUG_BASE_URL", value = "${DEBUG_BASE_URL}" },
   { key = "EMAIL_URL", value = "${EMAIL_URL:-}" },
   { key = "PROGRAMS_JSON", value = '''
 ${PROGRAMS_JSON:-[
@@ -105,10 +106,13 @@ location = "src/activity/browser.js"
 # Creation and partially completed batches must not be repeated automatically.
 max_retries = 0
 exec.lock_expiry.minutes = 10
-env_vars = [{ key = "BROWSER_URL", value = "${BROWSER_URL:-}" }]
+env_vars = [
+  { key = "BROWSER_URL", value = "${BROWSER_URL:-}" },
+  { key = "DEBUG_BASE_URL", value = "${DEBUG_BASE_URL}" },
+]
 [[activity_js.allowed_host]]
 url_prefix = "${BROWSER_URL:-http://browser-disabled.invalid}"
-url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps)?)?$"
+url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps|/log)?)?$"
 methods = ["GET", "POST", "DELETE"]
 
 # Emails the app owner through the cloud's email integration (Resend's POST /emails).
@@ -449,6 +453,53 @@ url_regex_suffix = "/v1/executions|/v1/deployments|/v1/info|/v1/files/"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
 # ui-api watch stream: followed statuses of the open and listed runs.
+[[webhook_endpoint_js.allowed_host]]
+url_prefix = "${OBELISK_API_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v1/executions/status/batch$"
+secrets = ["OBELISK_API_TOKEN"]
+replace_in = ["headers"]
+
+[[webhook_endpoint_js.allowed_host]]
+url_prefix = "${LLM_BASE_URL}"
+methods = ["GET"]
+url_regex_suffix = "(/[^/]+)*/v1/models$"
+secrets = [{ name = "LLM_API_KEY", optional = true }]
+replace_in = ["headers"]
+
+# The same UI on the loopback debug server, for the agent's debug browser sessions.
+[[webhook_endpoint_js]]
+name = "ui-api-debug"
+http_server = "debug"
+location = "src/webhook/ui-api.js"
+routes = [
+  { methods = ["GET"], route = "/" },
+  { methods = ["GET"], route = "/api/models" },
+  { methods = ["GET"], route = "/api/runs" },
+  { methods = ["GET"], route = "/api/runs/:execution-id" },
+  { methods = ["GET"], route = "/api/logs/:execution-id" },
+  { methods = ["GET"], route = "/api/watch" },
+  { methods = ["POST"], route = "/api/submit" },
+  { methods = ["POST"], route = "/api/sessions" },
+  { methods = ["POST"], route = "/api/answer/:child-id" },
+  { methods = ["POST"], route = "/api/interrupt/:execution-id" },
+  { methods = ["POST"], route = "/api/pause/:execution-id" },
+  { methods = ["POST"], route = "/api/unpause/:execution-id" },
+  { methods = ["POST"], route = "/api/cancel/:execution-id" },
+  { methods = ["POST"], route = "/api/input/:execution-id" },
+]
+env_vars = [
+  { key = "OBELISK_UI_URL",  value = "${OBELISK_UI_URL}" },
+  { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
+  { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
+  { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
+]
+[[webhook_endpoint_js.allowed_host]]
+url_prefix = "${OBELISK_API_URL}"
+methods = ["GET"]
+url_regex_suffix = "/v1/executions|/v1/deployments|/v1/info|/v1/files/"
+secrets = ["OBELISK_API_TOKEN"]
+replace_in = ["headers"]
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["POST"]

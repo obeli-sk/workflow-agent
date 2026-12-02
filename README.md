@@ -93,7 +93,8 @@ just serve
 ```
 
 Open http://localhost:9091. `just serve` uses `obelisk server run --dev` to
-start the private `internal` server on localhost without credentials.
+start the private `internal` server on localhost without credentials, and the
+local browser service when available (see [Browser control](#browser-control)).
 
 You can send messages while the agent is working. A message is queued for the
 agent's next step, and a `$ ` command runs right away. A session with no input
@@ -206,7 +207,7 @@ Besides those, the shell provides:
   snapshot of a deployment; source files load when first read.
 - `obelisk cloud ...`: the apps in the cloud (see above).
 - `curl`: GET-only, limited to the Obelisk docs and the apps' webhooks.
-- `browser`: optional headless browser control (see below).
+- `browser`: headless browser sessions (see below).
 - `email`: optional email to the app owner (see below).
 - `chat`: other sessions (see below).
 - `mount`: what is mounted where.
@@ -233,20 +234,22 @@ just test 2>&1 | email --subject "Test log"
 
 ## Browser control
 
-Browser control is disabled by default. Uncomment `[cloud.integrations.browser]`
-and its `[[cloud.integrations.browser.allowed_host]]` entry in `app.toml`, add
-an entry for each page, login and asset host you need (with `methods`, and
-optionally `request_url_regex`), and apply the app configuration. The example
-reserves 128 MB per session.
-ObeliskNet supplies `BROWSER_URL`; new agent sessions then discover the command
-automatically. For local development, supply a compatible browser service URL.
-When enabled, the system prompt includes browser usage, session lifecycle,
-host policy and failure recovery guidance. This section is omitted when disabled.
-Both the Obelisk CLI and the agent's `obelisk cloud` command accept the
-browser settings.
+The `browser` integration in `app.toml` gives sessions a `browser` command for
+headless browser sessions (Lightpanda). The cloud supplies `BROWSER_URL`; up to
+two 128 MB sessions run at once on the 512 MB Machine.
+
+Out of the box, only debug sessions work. They load the app's loopback `debug`
+server, which serves the agent's own UI, so the agent can inspect how it
+renders. The UI's CDN assets are denied there, so messages render as plain
+text. To browse other sites, add a `[[cloud.integrations.browser.allowed_host]]`
+entry for each page, login and asset host you need (with `methods`, and
+optionally `request_url_regex`), and apply the app configuration. When enabled,
+the system prompt includes browser usage, session lifecycle, host policy and
+failure recovery guidance.
 
 ```sh
-session=$(browser session create --ttl 600)
+browser session list                          # open sessions and the executions that created them
+session=$(browser session create --ttl 600)   # --debug for the agent's own UI
 browser steps "$session" <<'JSON'
 {"steps":[
   {"op":"goto","url":"https://app.example.com"},
@@ -254,11 +257,12 @@ browser steps "$session" <<'JSON'
 ]}
 JSON
 browser session status "$session"  # JSON, including expires_at
-browser session close "$session"
+browser session log "$session"     # every request, allowed or denied, and each batch
+browser session drop "$session"
 ```
 
 `browser --help` describes the step operations and locators. Creation prints
-only the session ID; status, steps and close print JSON. Failed steps return a
+only the session ID; the other commands print JSON. Failed steps return a
 nonzero exit code with partial results and denied hosts still on stdout.
 Requests are not automatically retried: inspect the page after an ambiguous
 failure before repeating an action. `browser steps ID --idempotency-key KEY`
@@ -268,6 +272,14 @@ session's last 16 keys. A key must identify the same batch.
 Sessions end on expiry, restart, crash or memory exhaustion. Create a new one
 explicitly when needed. Lightpanda supports DOM interaction, HTML and Markdown,
 but has no screenshots. The agent operates within the configured host policy.
+
+Locally, `just serve` starts
+[obelisknet-local](https://github.com/obeli-sk/obelisknet-local), the cloud's
+browser service with the same Lightpanda release, when it is on `PATH` (the dev
+shell provides it on x86_64 Linux) and `BROWSER_URL` is unset. `server.toml`
+serves the `debug` server on `127.0.0.1:9092` and adds the calling execution's
+ID to requests to the service. Export the same `OBELISK_API_TOKEN` to the server
+and the service to see denied requests as system events.
 
 ## Sessions talking to each other: `chat`
 

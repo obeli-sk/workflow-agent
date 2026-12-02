@@ -55,7 +55,8 @@ const packSystemPrompt = (obeliskVersion) =>
     "- Each webhook names its server with `http_server`: `internal` for pages only you should reach (the platform handles sign-in), `external` for public sites and callbacks, which must do their own authentication and need `public_http_servers = [\"external\"]` in app.toml.\n" +
     "- Find an app's webhook URLs with `obelisk cloud app status --app NAME` and smoke-test its routes with `curl`. Verify executions through the app's API (`obelisk cloud app execution list --app NAME`, `execution logs ID`).\n";
 
-const BROWSER_SECTION =
+// `debugUrl` is the debug server serving this agent's own UI, or empty.
+const browserSection = (debugUrl) =>
     "# Browser control\n\n" +
     "The `browser` command is enabled for this session. Use it to inspect rendered pages and interact with web UIs, including testing apps you deploy. Run `browser --help` for step operations and locators.\n\n" +
     "Create a session, navigate, and read the page as Markdown:\n\n" +
@@ -64,16 +65,19 @@ const BROWSER_SECTION =
     "browser steps \"$session\" <<'JSON'\n" +
     '{"steps":[{"op":"goto","url":"https://app.example.com"},{"op":"content","format":"markdown"}]}\n' +
     "JSON\n" +
-    "browser session close \"$session\"\n" +
+    "browser session drop \"$session\"\n" +
     "```\n\n" +
-    "- Use the actual page URL and reuse the session for related interactions; close it when finished. `browser session status ID` reports expiry; create a new session explicitly after expiry, restart, or memory exhaustion.\n" +
-    "- Page, redirect, login, and asset hosts must be allowed by the browser integration's configured host policy. Failed batches exit nonzero with partial results, denied_hosts and denied_requests on stdout; inspect those results.\n" +
+    "- Use the actual page URL and reuse the session for related interactions; drop it when finished, since the integration allows only a few concurrent sessions. `browser session list` shows open sessions and the executions that created them; drop ones you left behind. `browser session status ID` reports expiry; create a new session explicitly after expiry, restart, or memory exhaustion.\n" +
+    "- Page, redirect, login, and asset hosts must be allowed by the browser integration's configured host policy. Failed batches exit nonzero with partial results, denied_hosts and denied_requests on stdout; inspect those results. `browser session log ID` lists every request the session made, allowed or denied, including between batches.\n" +
     "- After an ambiguous failure, inspect the current page before repeating an action. `browser steps ID --idempotency-key KEY` can retrieve a completed batch's cached result while its key remains among the session's last 16 keys; reuse a key only for the same batch.\n" +
-    "- Use `sensitive:true` on secret fills to redact later results. The browser supports DOM interaction and HTML/Markdown content, but has no screenshots.\n";
+    "- Use `sensitive:true` on secret fills to redact later results. The browser supports DOM interaction and HTML/Markdown content, but has no screenshots.\n" +
+    (debugUrl
+        ? `- \`browser session create --debug\` opens a debug session, which loads only this app's loopback debug server at ${debugUrl}/. It serves this agent's own UI (sessions, transcripts, the input form), so you can inspect how the UI renders. Its CDN assets (fonts, Markdown and diagram renderers) are denied there, so messages render as plain text. A debug session cannot load other sites.\n`
+        : "");
 
 // Optional browser guidance precedes the per-session identity.
-const staticSections = (obeliskVersion, browserEnabled) =>
-    [USER_INPUT_SECTION, SUBAGENTS_SECTION, packSystemPrompt(obeliskVersion), ...(browserEnabled ? [BROWSER_SECTION] : [])].join("\n\n");
+const staticSections = (obeliskVersion, browserEnabled, debugUrl) =>
+    [USER_INPUT_SECTION, SUBAGENTS_SECTION, packSystemPrompt(obeliskVersion), ...(browserEnabled ? [browserSection(debugUrl)] : [])].join("\n\n");
 
 // The "# This session" paragraph: the session's own identity (exactly what
 // `chat current` prints), its parent for context gathering, and when to rename
@@ -138,7 +142,7 @@ export default async function discover(executionId, backend, effort, name, api) 
         apps: parseRegistry("APPS_JSON", parseApp),
         obelisk_version: obeliskVersion,
         // Add a blank line between the final guidance section and session identity.
-        prompt_tail: `${staticSections(obeliskVersion, browserEnabled)}\n${renderSelfSection(executionId, backend, effort, name, api)}`,
+        prompt_tail: `${staticSections(obeliskVersion, browserEnabled, (process.env["DEBUG_BASE_URL"] ?? "").trim().replace(/\/$/, ""))}\n${renderSelfSection(executionId, backend, effort, name, api)}`,
     };
 }
 
