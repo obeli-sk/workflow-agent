@@ -15,7 +15,7 @@ UI_PORT=28091
 e2e_init "agent-workflow-e2e" "$API_PORT" "$UI_PORT" "e2e-agent-workflow-token"
 export OBELISK_API_URL="$E2E_API_URL"
 export AGENT_MODELS="[]"
-export LLM_BASE_URL="http://127.0.0.1:${UI_PORT}"
+export LLM_BASE_URL="http://127.0.0.1:${UI_PORT}/v1"
 
 export APPS_JSON='[{"name":"components","repo":"components","description":"E2E GitHub mount"}]'
 e2e_start_github_mock "obeli-sk/components=$ROOT/test/e2e-fixtures/components"

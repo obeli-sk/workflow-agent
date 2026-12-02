@@ -38,8 +38,8 @@ function advertisedApis(model) {
     return [...new Set(model.obelisk_apis.map((api) => GATEWAY_APIS[api]).filter(Boolean))];
 }
 
-// LLM_BASE_URL is the endpoint up to `/v1`, including any gateway prefix,
-// e.g. "https://openrouter.ai/api"; it is also the allowed_host url_prefix.
+// LLM_BASE_URL is the API base URL including its version path, as OpenAI SDKs
+// expect, e.g. "https://openrouter.ai/api/v1"; it is also the allowed_host url_prefix.
 export function llmEndpoint() {
     const base = process.env.LLM_BASE_URL;
     if (!base) return "";
@@ -56,9 +56,9 @@ export async function loadModelCatalog() {
         try {
             const headers = { accept: "application/json" };
             if (process.env.LLM_API_KEY) headers.authorization = `Bearer ${process.env.LLM_API_KEY}`;
-            console.debug(`Discovering models from ${base}/v1/models`);
+            console.debug(`Discovering models from ${base}/models`);
             const payload = await withTimeout(MODELS_TIMEOUT_MS, async (signal) => {
-                const response = await fetch(`${base}/v1/models`, { headers, signal });
+                const response = await fetch(`${base}/models`, { headers, signal });
                 return response.ok ? JSON.parse(await response.text()) : null;
             });
             if (payload) {

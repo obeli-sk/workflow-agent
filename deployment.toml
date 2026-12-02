@@ -212,7 +212,7 @@ replace_in = ["headers"]
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/v1/models$"
+url_regex_suffix = "(/[^/]+)*/models$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 
@@ -243,10 +243,10 @@ url_regex_suffix = "/[^/]+/[^/]+/(contents|commits/)"
 #
 # AGENT_MODELS is a JSON array of models: each entry has
 #   { id, label, api_type, path?, wire_model, max_tokens? }
-# Discovery uses GET /v1/models; AGENT_MODELS is the optional fallback
+# Discovery uses GET <LLM_BASE_URL>/models; AGENT_MODELS is the optional fallback
 # (see .envrc-example / models.*.json). The endpoint is shared across the
-# catalog via LLM_BASE_URL (the URL up to `/v1`, including any gateway prefix,
-# e.g. "https://openrouter.ai/api"; also the allowed_host url_prefix), and a
+# catalog via LLM_BASE_URL (the API base URL including its version path,
+# e.g. "https://openrouter.ai/api/v1"; also the allowed_host url_prefix), and a
 # single LLM_API_KEY secret authenticates it; the per-model `path` is a provider
 # prefix appended to that.
 
@@ -272,13 +272,13 @@ replace_in = ["headers"]
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/v1/models$"
+url_regex_suffix = "(/[^/]+)*/models$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["POST"]
-url_regex_suffix = "(/[^/]+)*/v1/(messages|chat/completions|responses)$"
+url_regex_suffix = "(/[^/]+)*/(messages|chat/completions|responses)$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 
@@ -463,7 +463,7 @@ replace_in = ["headers"]
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/v1/models$"
+url_regex_suffix = "(/[^/]+)*/models$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 
@@ -510,7 +510,7 @@ replace_in = ["headers"]
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/v1/models$"
+url_regex_suffix = "(/[^/]+)*/models$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 
