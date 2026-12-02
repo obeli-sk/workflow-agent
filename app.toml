@@ -1,4 +1,6 @@
 app_name = "workflow_agent"
+# Loopback-only server for the agent's debug browser sessions; it serves the agent's own UI.
+public_http_servers = ["debug"]
 
 [cloud]
 memory.mib = 512
@@ -10,12 +12,19 @@ github = { type = "github", env = "GITHUB_API_URL" }
 # The agent's `email` command sends to the app owner's account email.
 email = { type = "email", env = "EMAIL_URL" }
 
-# Uncomment and choose allowed destinations to enable the agent's browser command.
-# [cloud.integrations.browser]
-# type = "browser"
-# env = "BROWSER_URL"
-#
-# What pages may load: same keys as [[outbound_http.allowed_host]], without secrets.
+# The agent's `browser` command. Two 128 MiB sessions fit the 512 MiB Machine.
+[cloud.integrations.browser]
+type = "browser"
+env = "BROWSER_URL"
+max_sessions = 2
+
+# Debug sessions (`browser session create --debug`) may use the agent's own UI on the debug server,
+# whose address the host decides.
+[[cloud.integrations.browser.allowed_host]]
+url_prefix = "${DEBUG_BASE_URL}/"
+methods = ["GET", "POST"]
+
+# What normal sessions may load: same keys as [[outbound_http.allowed_host]], without secrets.
 # [[cloud.integrations.browser.allowed_host]]
 # pattern = "https://app.example.com"
 # methods = ["GET", "POST"]
@@ -41,6 +50,7 @@ BROWSER_URL = { optional = true }
 EMAIL_URL = { optional = true }
 LLM_BASE_URL = {}
 OBELISK_UI_URL = { type = "internal", source = "webui-url" }
+DEBUG_BASE_URL = { type = "internal", source = "http-server-url", http_server = "debug" }
 OBELISK_CLOUD_API_URL = { optional = true }
 OBELISK_CLOUD_APPS_DOMAIN = { optional = true }
 
@@ -52,7 +62,7 @@ methods = ["GET"]
 # Browser control; page destinations are restricted by the integration's allowed_host entries.
 [[outbound_http.allowed_host]]
 url_prefix = "${BROWSER_URL:-http://browser-disabled.invalid}"
-url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps)?)?$"
+url_regex_suffix = "/v1/sessions(/[A-Za-z0-9_-]+(/steps|/log)?)?$"
 methods = ["GET", "POST", "DELETE"]
 
 # Email to the app owner

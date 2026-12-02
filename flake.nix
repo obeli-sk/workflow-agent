@@ -9,8 +9,17 @@
         flake-utils.follows = "flake-utils";
       };
     };
+    # The cloud's browser service for `just serve`.
+    obelisknet-local = {
+      url = "github:obeli-sk/obelisknet-local";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        flake-utils.follows = "flake-utils";
+        obelisk.follows = "obelisk";
+      };
+    };
   };
-  outputs = { self, nixpkgs, flake-utils, obelisk }:
+  outputs = { self, nixpkgs, flake-utils, obelisk, obelisknet-local }:
     flake-utils.lib.eachDefaultSystem
       (system:
         let
@@ -27,7 +36,10 @@
             yq-go # for scripts/sync-branch-protection.sh
             ripgrep # for test/e2e-lib.sh
           ];
-          withObelisk = commonDeps ++ [ obelisk.packages.${system}.default ];
+          withObelisk = commonDeps ++ [ obelisk.packages.${system}.default ]
+            # Lightpanda, and so obelisknet-local, is built for x86_64 Linux only.
+            ++ pkgs.lib.optional (obelisknet-local.packages ? ${system})
+              obelisknet-local.packages.${system}.default;
         in
         {
           devShells.noObelisk = pkgs.mkShell {

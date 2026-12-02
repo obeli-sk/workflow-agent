@@ -59,11 +59,69 @@
         "type": "github"
       }
     },
+    "obelisknet-lightpanda": {
+      "inputs": {
+        "flake-utils": [
+          "obelisknet-local",
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "obelisknet-local",
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "obelisknet-local",
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796238722,
+        "narHash": "sha256-ujnUS5UXEqCoBsrkp1htVzz4IUbfwsUVJNY1+BbxsNM=",
+        "owner": "obeli-sk",
+        "repo": "obelisknet-lightpanda",
+        "rev": "77a63cc4202f1f13a39595f93f1a47c52b802ede",
+        "type": "github"
+      },
+      "original": {
+        "owner": "obeli-sk",
+        "repo": "obelisknet-lightpanda",
+        "type": "github"
+      }
+    },
+    "obelisknet-local": {
+      "inputs": {
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "obelisk": [
+          "obelisk"
+        ],
+        "obelisknet-lightpanda": "obelisknet-lightpanda",
+        "rust-overlay": "rust-overlay_2"
+      },
+      "locked": {
+        "lastModified": 1796239680,
+        "narHash": "sha256-1hbslYyJdcRGv9RfPI3Zo/5Rcfgwlz8LwAqNVHE3kHI=",
+        "owner": "obeli-sk",
+        "repo": "obelisknet-local",
+        "rev": "20d0e5aad7e039041325825bba1b7e1b15eedf3c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "obeli-sk",
+        "repo": "obelisknet-local",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs",
-        "obelisk": "obelisk"
+        "obelisk": "obelisk",
+        "obelisknet-local": "obelisknet-local"
       }
     },
     "rust-overlay": {
@@ -79,6 +137,27 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "rev": "f88aa8dea8f4136a0897fd7baddb3a07481f29f6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_2": {
+      "inputs": {
+        "nixpkgs": [
+          "obelisknet-local",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796151532,
+        "narHash": "sha256-63hPYv/hYH04y0RhFwlmJSgnT9QKLQ26Uza3GWH0x5U=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "5543c39be2dcdd4e126736a764789e7ed7af4f74",
         "type": "github"
       },
       "original": {

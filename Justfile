@@ -1,11 +1,11 @@
 set positional-arguments
 
+# Obelisk, plus the local browser service when obelisknet-local is available.
 serve:
-  OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}" \
-    obelisk server run --dev -d deployment.toml --app-config app.toml
+  ./scripts/serve.sh
 
 verify:
-  obelisk server verify --dev --skip-db --deployment deployment.toml --app-config app.toml --allow-unavailable-runtime-config
+  obelisk server verify --dev --server-config server.toml --deployment deployment.toml --app-config app.toml
 
 test: test-js test-e2e
 

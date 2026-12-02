@@ -58,6 +58,7 @@ e2e_init() {
     export OBELISK__HTTP_SERVER__INTERNAL__LISTENING_ADDR="127.0.0.1:${ui_port}"
     # OBELISK_UI_URL is a required internal webui-url source, so the Web UI must listen.
     export OBELISK__WEBUI__LISTENING_ADDR="127.0.0.1:$((api_port + 200))"
+    export OBELISK__HTTP_SERVER__DEBUG__LISTENING_ADDR="127.0.0.1:$((api_port + 400))"
     export OBELISK__DATABASE__SQLITE__DIRECTORY="${E2E_TMP}/obelisk-sqlite"
     # Keep default E2E startup hermetic and tokenless; a dedicated suite overrides this.
     export APPS_JSON="[]"
@@ -114,17 +115,12 @@ e2e_server_settled() {
 
 e2e_start_server() {
     local deployment="${1:-$ROOT/deployment.toml}"
-    local -a server_args=()
-    if [[ -n "${E2E_SERVER_CONFIG:-}" ]]; then
-        server_args=(--server-config "$E2E_SERVER_CONFIG")
-    else
-        export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}"
-    fi
+    export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}"
 
     echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite)"
     # --dev starts the `internal` server, which serves the UI, without credentials.
     "$OBELISK" server run --dev \
-        "${server_args[@]}" \
+        --server-config "$ROOT/server.toml" \
         --app-config "${E2E_APP_CONFIG:-$ROOT/app.toml}" \
         --deployment "$deployment" \
         > "$E2E_TMP/server.log" 2>&1 &

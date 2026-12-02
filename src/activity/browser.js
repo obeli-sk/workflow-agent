@@ -32,20 +32,15 @@ export default async function browser(stdin, args) {
 function parse(stdin, args) {
     if (args[0] === "session") {
         const [, command, ...rest] = args;
-        if (command === "create") {
-            const body = {};
-            if (rest.length) {
-                if (rest.length !== 2 || rest[0] !== "--ttl" || !/^[1-9][0-9]*$/.test(rest[1]) || Number(rest[1]) > 0xffffffff) {
-                    throw new UsageError("usage: browser session create [--ttl SECONDS]");
-                }
-                body.ttl_s = Number(rest[1]);
-            }
-            return { method: "POST", path: "/v1/sessions", body, create: true };
-        }
-        if ((command === "status" || command === "close") && rest.length === 1) {
+        if (command === "list" && !rest.length) return { method: "GET", path: "/v1/sessions" };
+        if (command === "create") return { method: "POST", path: "/v1/sessions", body: createBody(rest), create: true };
+        if ((command === "status" || command === "drop" || command === "close") && rest.length === 1) {
             return { method: command === "status" ? "GET" : "DELETE", path: sessionPath(rest[0]) };
         }
-        throw new UsageError("usage: browser session create|status|close (see browser --help)");
+        if (command === "log" && (rest.length === 1 || rest.length === 3 && rest[1] === "--after" && /^[0-9]+$/.test(rest[2]))) {
+            return { method: "GET", path: sessionPath(rest[0]) + "/log" + (rest.length === 3 ? `?after=${rest[2]}` : "") };
+        }
+        throw new UsageError("usage: browser session list|create|status|log|drop (see browser --help)");
     }
     if (args[0] === "steps") {
         if (args.length !== 2 && !(args.length === 4 && args[2] === "--idempotency-key" && args[3].trim())) {
@@ -69,6 +64,23 @@ function parse(stdin, args) {
     throw new UsageError("unknown command; see browser --help");
 }
 
+function createBody(rest) {
+    const usage = "usage: browser session create [--ttl SECONDS] [--debug] [--user-agent UA]";
+    const body = {};
+    for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === "--debug") {
+            body.target = "debug";
+        } else if (rest[i] === "--ttl" && /^[1-9][0-9]*$/.test(rest[i + 1] ?? "") && Number(rest[i + 1]) <= 0xffffffff) {
+            body.ttl_s = Number(rest[++i]);
+        } else if (rest[i] === "--user-agent" && rest[i + 1]?.trim()) {
+            body.user_agent = rest[++i];
+        } else {
+            throw new UsageError(usage);
+        }
+    }
+    return body;
+}
+
 function sessionPath(id) {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new UsageError("invalid session id");
     return `/v1/sessions/${id}`;
@@ -80,9 +92,12 @@ function output(stdout, exit_code = 0, stderr = "") {
 
 function help() {
     return `Usage:
-  browser session create [--ttl SECONDS]   Print only the new session id
+  browser session list                     Open sessions as JSON, oldest first
+  browser session create [--ttl SECONDS] [--debug] [--user-agent UA]
+                                           Print only the new session id
   browser session status ID                Print JSON status, including expires_at
-  browser session close ID                 End the session and print JSON
+  browser session log ID [--after SEQ]     Print what the session loaded, was denied and ran
+  browser session drop ID                  End the session and print JSON
   browser steps ID [--idempotency-key KEY]  Read {"steps":[...]} from stdin; print JSON
 
 Example:
@@ -90,7 +105,11 @@ Example:
   browser steps "$session" <<'JSON'
   {"steps":[{"op":"goto","url":"https://app.example.com"},{"op":"content","format":"markdown"}]}
   JSON
-  browser session close "$session"
+  browser session drop "$session"
+
+Debug sessions (--debug) load only this app's loopback debug server,
+${process.env["DEBUG_BASE_URL"]?.trim() || "http://127.0.0.1:9092"}, which serves this agent's own UI; normal sessions
+never reach it.
 
 Step ops:
   goto {url}, click {locator}, fill {locator,value,sensitive?},
@@ -101,8 +120,8 @@ Step ops:
   Locators: {css}, {role,name?}, {text}, {label}, {placeholder}, {test_id};
   add exact:true or nth:0 to refine a locator. At most 100 steps per batch.
 
-Requires the optional browser integration. Page destinations, including redirects
-and assets, must be allowed by its allowed_host entries. Lightpanda has no screenshots.
+Requires the browser integration. Page destinations, including redirects and
+assets, must be allowed by its allowed_host entries; session log shows what was denied. Lightpanda has no screenshots.
 Sessions can expire or end on restart or OOM; inspect status and create a new one
 when needed. Do not automatically repeat actions after an ambiguous failure.
 Batches stop on the first failed step and exit nonzero, preserving their results

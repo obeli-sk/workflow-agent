@@ -99,7 +99,7 @@ jobs:
         run: nix develop --command echo
 
       - name: obelisk server verify
-        run: nix develop --command obelisk server verify --dev --skip-db -d deployment.toml -a app.toml
+        run: nix develop --command just verify
 
   e2e:
     name: End-to-end tests
