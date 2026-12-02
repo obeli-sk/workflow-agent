@@ -5,7 +5,7 @@ serve:
   ./scripts/serve.sh
 
 verify:
-  obelisk server verify --dev --skip-db --server-config server.toml --deployment deployment.toml --app-config app.toml --allow-unavailable-runtime-config
+  obelisk server verify --dev --server-config server.toml --deployment deployment.toml --app-config app.toml
 
 test: test-js test-e2e
 
