@@ -304,7 +304,8 @@ it in the sidebar.
 
 ## Development
 
-Application sources live in `src/` (exactly what `obelisk cloud app push` deploys). Unit tests live in
+Application sources live in `src/`, which holds only files a `deployment.toml` component imports:
+`obelisk cloud app pull` restores nothing else. Unit tests live in
 `test/unit/`, mirroring the `src/` layout; end-to-end suites and fixtures live in `test/`.
 
 ```sh
@@ -320,5 +321,5 @@ Design notes live in [`docs/`](docs/).
 
 ## License
 
-Apache-2.0. The vendored just-bash port keeps its own LICENSE/NOTICE under
-`src/vendor/just-bash`.
+Apache-2.0. The vendored just-bash port (`src/vendor/just-bash`) keeps its own LICENSE/NOTICE under
+`licenses/just-bash`, outside `src/`, which holds only deployed files.
