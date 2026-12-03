@@ -12,7 +12,7 @@ if [[ $# -gt 0 ]]; then
     exit 2
 fi
 kind=$(cat assets/schemas/obelisk-api.language)
-# Only runtime files are vendored: src/ is exactly what gets deployed.
+# Only runtime files are vendored: src/ holds only deployed files.
 case "$kind" in
     rust) artifact=crates/api-types; files=(.) ;;
     javascript) artifact=clients/javascript; files=(index.js) ;;
@@ -29,9 +29,8 @@ if [[ "$mode" == check ]]; then
     diff -u "$source/assets/openapi/lifecycle.json" assets/schemas/obelisk-openapi.json || status=1
     exit "$status"
 else
-    mkdir -p "$dest" assets/schemas
     rm -rf "$dest"
-    mkdir "$dest"
+    mkdir -p "$dest" assets/schemas
     for f in "${files[@]}"; do
         cp -R "$source/$artifact/$f" "$dest/"
     done
