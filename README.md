@@ -320,5 +320,5 @@ Design notes live in [`docs/`](docs/).
 
 ## License
 
-Apache-2.0. The vendored just-bash port keeps its own LICENSE/NOTICE under
-`src/vendor/just-bash`.
+Apache-2.0. The vendored just-bash port (`src/vendor/just-bash`) keeps its own LICENSE/NOTICE under
+`licenses/just-bash`, outside `src/` so they are not deployed.
