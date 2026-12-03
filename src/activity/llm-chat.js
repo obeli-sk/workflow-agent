@@ -52,8 +52,8 @@ export default async function completion(system, deltaJson, toolsJson, model, ef
 // max_tokens? }. The requested model id selects one entry; an empty id selects
 // the first. The endpoint base URL is shared across the whole catalog and comes
 // from LLM_BASE_URL; each model's optional `path` is a provider prefix appended
-// to it (e.g. "/gateway/llm/anthropic"), and each adapter appends its own route
-// (/v1/messages, /v1/chat/completions, /v1/responses).
+// to it (e.g. "/anthropic/v1"), and each adapter appends its own route
+// (/messages, /chat/completions, /responses).
 // The endpoint base URL, shared by every model in the catalog. A single catalog
 // targets a single endpoint (gateway, OpenRouter, or the local backend); switch
 // endpoints by switching both AGENT_MODELS and LLM_BASE_URL together.
@@ -140,7 +140,7 @@ async function callAnthropic(cfg, system, messages, tools, toolNames, level) {
     const headers = { 'content-type': 'application/json', accept: 'application/json', 'anthropic-version': '2023-06-01' };
     applyAuth(headers);
 
-    const { data, rate_limited } = await post(`${baseOf(cfg)}/v1/messages`, headers, body);
+    const { data, rate_limited } = await post(`${baseOf(cfg)}/messages`, headers, body);
     if (rate_limited) return { rate_limited };
 
     const content = [];
@@ -186,7 +186,7 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
     const headers = { 'content-type': 'application/json', accept: 'application/json' };
     applyAuth(headers);
 
-    const { data, rate_limited } = await post(`${baseOf(cfg)}/v1/chat/completions`, headers, body);
+    const { data, rate_limited } = await post(`${baseOf(cfg)}/chat/completions`, headers, body);
     if (rate_limited) return { rate_limited };
 
     const choice = arr(data.choices)[0];
@@ -237,7 +237,7 @@ async function callOpenAIResponses(cfg, system, messages, tools, toolNames, leve
     const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
     applyAuth(headers);
 
-    const { data, rate_limited } = await postResponsesStream(`${baseOf(cfg)}/v1/responses`, headers, body);
+    const { data, rate_limited } = await postResponsesStream(`${baseOf(cfg)}/responses`, headers, body);
     if (rate_limited) return { rate_limited };
 
     const content = [];

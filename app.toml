@@ -204,12 +204,12 @@ methods = ["GET"]
 [[outbound_http.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/v1/models$"
+url_regex_suffix = "(/[^/]+)*/models$"
 secrets = ["LLM_API_KEY"]
 replace_in = ["headers"]
 [[outbound_http.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["POST"]
-url_regex_suffix = "(/[^/]+)*/v1/(messages|chat/completions|responses)$"
+url_regex_suffix = "(/[^/]+)*/(messages|chat/completions|responses)$"
 secrets = ["LLM_API_KEY"]
 replace_in = ["headers"]

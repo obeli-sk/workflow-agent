@@ -103,7 +103,7 @@ test("models lists id, label, api type", async () => {
 test("models uses the discovered catalog when the endpoint is available", async () => {
     const { result } = await run(["models"], [
         ["GET", "/v1/models", () => jsonResponse(200, { data: [{ id: "codex/new-model", display_name: "New model" }] })],
-    ], "", { LLM_BASE_URL: "http://llm.test", AGENT_MODELS: "[]" });
+    ], "", { LLM_BASE_URL: "http://llm.test/v1", AGENT_MODELS: "[]" });
     assert.equal(result.exit_code, 0);
     assert.equal(result.stdout, "codex/new-model\tNew model\topenai-chat-completions\n");
 });

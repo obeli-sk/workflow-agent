@@ -82,7 +82,7 @@ jobs:
     # which would also skip checks such as exec digests.
     env:
       AGENT_MODELS: "[]"
-      LLM_BASE_URL: "http://127.0.0.1:9190"
+      LLM_BASE_URL: "http://127.0.0.1:9190/v1"
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:

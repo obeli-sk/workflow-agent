@@ -4,7 +4,7 @@ import { loadModelCatalog, resolveModel } from "./model-catalog.js";
 import completion from "../activity/llm-chat.js";
 import { loadModels } from "../webhook/lib/models.js";
 
-async function withEndpoint(catalog, fetcher, run, baseUrl = "http://llm.test/") {
+async function withEndpoint(catalog, fetcher, run, baseUrl = "http://llm.test/v1/") {
     const keys = ["AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY"];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     const previousFetch = globalThis.fetch;
@@ -33,7 +33,7 @@ test("discovery works without a configured catalog and supplies the picker and L
     await withEndpoint("[]", async (url, options) => {
         calls.push({ url, options });
         assert.equal(options.headers.authorization, "Bearer test-key");
-        if (url.endsWith("/v1/models")) {
+        if (url.endsWith("/models")) {
             return response({ data: [{ id: "codex/discovered", display_name: "Discovered", is_default: true }] });
         }
         assert.equal(url, "http://llm.test/v1/chat/completions");
@@ -64,14 +64,14 @@ test("discovery preserves configured wire adapters and aliases, and prefers adve
 
 test("a path in LLM_BASE_URL applies to discovery and model requests, before a model's own path", async () => {
     const urls = [];
-    const configured = [{ id: "sonnet", wire_model: "anthropic/sonnet", api_type: "anthropic-messages", path: "/anthropic" }];
+    const configured = [{ id: "sonnet", wire_model: "anthropic/sonnet", api_type: "anthropic-messages", path: "/anthropic/v1" }];
     await withEndpoint(JSON.stringify(configured), async (url) => {
         urls.push(url);
-        if (url.endsWith("/v1/models")) return response({ data: [{ id: "anthropic/sonnet" }] });
+        if (url.endsWith("/models")) return response({ data: [{ id: "anthropic/sonnet" }] });
         return response({ content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" });
     }, async () => {
         await completion("", JSON.stringify([{ role: "user", content: [{ type: "text", text: "hi" }] }]), "[]", "sonnet", "", []);
-        assert.deepEqual(urls, ["http://llm.test/api/v1/models", "http://llm.test/api/anthropic/v1/messages"]);
+        assert.deepEqual(urls, ["http://llm.test/api/models", "http://llm.test/api/anthropic/v1/messages"]);
     }, "http://llm.test/api/");
 });
 

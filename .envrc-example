@@ -3,8 +3,8 @@ use flake .
 # ObeliskNet provisioner for `obelisk cloud`; without a token the shell has no cloud.
 # export WORKFLOW_AGENT_CLOUD_TOKEN=...
 
-# Local backend: models are discovered from GET /v1/models.
-export LLM_BASE_URL=http://127.0.0.1:9190
+# Local backend: models are discovered from GET $LLM_BASE_URL/models.
+export LLM_BASE_URL=http://127.0.0.1:9190/v1
 
 # Alternative endpoints with optional fallback catalogs (README has the details):
 ## Exe integration (in a VM: direct; outside: tunnel + examples/exe-llm-proxy.conf)
@@ -12,7 +12,7 @@ export LLM_BASE_URL=http://127.0.0.1:9190
 # export LLM_BASE_URL=https://llm.int.exe.xyz   # or http://localhost:7070 via the tunnel
 ## OpenRouter
 # export AGENT_MODELS="$(cat models.openrouter.json)"
-# export LLM_BASE_URL="https://openrouter.ai/api"
+# export LLM_BASE_URL="https://openrouter.ai/api/v1"
 # export LLM_API_KEY="..."
 
 # Obelisk version, used for constructing llms.txt URL and for fetching assets for `obelisk generate new`.

@@ -88,7 +88,7 @@ directly.
 With Obelisk and `just` installed, start the server from the checkout.
 
 ```sh
-export LLM_BASE_URL=http://127.0.0.1:9190  # any OpenAI- or Anthropic-compatible endpoint
+export LLM_BASE_URL=http://127.0.0.1:9190/v1  # any OpenAI- or Anthropic-compatible endpoint
 just serve
 ```
 
@@ -117,7 +117,7 @@ Web UI addresses are internal public-env sources declared in `app.toml`:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LLM_BASE_URL` | required locally; supplied by cloud | Endpoint URL up to `/v1`, including any gateway prefix, e.g. `https://openrouter.ai/api`. Models are discovered from `GET <LLM_BASE_URL>/v1/models`. |
+| `LLM_BASE_URL` | required locally; supplied by cloud | API base URL including its version path, as OpenAI SDKs expect, e.g. `https://openrouter.ai/api/v1`. Models are discovered from `GET <LLM_BASE_URL>/models`. |
 | `LLM_API_KEY` | unset | Bearer token, if the endpoint needs one. |
 | `AGENT_MODELS` | unset | Fallback model catalog (JSON), used when discovery is unavailable. |
 
@@ -135,7 +135,7 @@ which serves Claude and Codex subscriptions locally. Two ready-made catalogs shi
 for other endpoints, used as `AGENT_MODELS="$(cat models.openrouter.json)"`:
 
 - `models.openrouter.json`: [OpenRouter](https://openrouter.ai), with
-  `LLM_BASE_URL=https://openrouter.ai/api` and `LLM_API_KEY`.
+  `LLM_BASE_URL=https://openrouter.ai/api/v1` and `LLM_API_KEY`.
   OpenRouter's discovery works too, so the catalog is optional there.
 - `models.exe-integration.json`: the keyless exe.dev LLM integration at
   `https://llm.int.exe.xyz`. From outside exe.dev, use the reverse proxy in
