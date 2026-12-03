@@ -12,6 +12,8 @@ scripts/update-obelisk-api.sh
 scripts/update-obelisk-api.sh --check
 ```
 
-The check compares the package and schema with the locked upstream files.
+Only the runtime `index.js` of the JavaScript package is vendored (no `index.d.ts`
+or `package.json`), since `src/` is exactly what gets deployed. The check compares
+it and the schema with the locked upstream files.
 Code generation belongs to Obelisk; do not edit vendored artifacts.
 Ordinary builds and unit tests use checked-in code without fetching or generating.
