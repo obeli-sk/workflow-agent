@@ -304,7 +304,8 @@ it in the sidebar.
 
 ## Development
 
-Application sources live in `src/`. End-to-end suites and fixtures live in `test/`.
+Application sources live in `src/` (exactly what `obelisk cloud app push` deploys). Unit tests live in
+`test/unit/`, mirroring the `src/` layout; end-to-end suites and fixtures live in `test/`.
 
 ```sh
 just test-js
