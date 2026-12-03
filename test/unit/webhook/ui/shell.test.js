@@ -134,7 +134,7 @@ function twoTurnTranscript() {
     return {
         transcript: {
             replies,
-            user_messages: [{ id: "go-1", text: "go", created_at: goAt, turn_index: 1 }],
+            user_messages: [{ id: "go-1", text: "go", created_at: goAt, turn_index: 1, sender: { kind: "user", execution_id: null, name: null } }],
             shell_events: [],
             turn_starts: [{ id: "go-1", kind: "prompt", created_at: goAt }],
             sent_results: sentResults,

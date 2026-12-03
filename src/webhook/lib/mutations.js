@@ -153,7 +153,7 @@ function normalizeSessionInput(input) {
     if (input.prompt) {
         const { id, text } = input.prompt;
         if (typeof id !== "string" || !id || typeof text !== "string" || !text.trim()) return null;
-        return { prompt: { id, text: text.trim() } };
+        return { prompt: { id, text: text.trim(), sender: { kind: "user", execution_id: null, name: null } } };
     }
     if (input.shell) {
         const { id, script } = input.shell;

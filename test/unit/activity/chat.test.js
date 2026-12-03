@@ -327,7 +327,7 @@ test("read renders turns and --system gates the system prompt", async () => {
     const routes = [
         ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
         ["GET", "/responses", () => jsonResponse(200, responsesPayload([
-            { user_message: { id: "m1", text: "hello there", turn_index: 0 } },
+            { user_message: { id: "m1", text: "hello there", turn_index: 0, sender: { kind: "user", execution_id: null, name: null } } },
             { assistant_reply: { content_json: JSON.stringify([
                 { type: "text", text: "let me check" },
                 { type: "tool_use", name: "bash", input: { script: "echo hi" }, id: "t1" },
@@ -384,9 +384,9 @@ test("read --turn prints just that turn's events", async () => {
         ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
         ["GET", "/responses", () => jsonResponse(200, responsesPayload([
             reply("the final message", 4, true),
-            { user_message: { id: "u4", text: "question four", turn_index: 4 } },
+            { user_message: { id: "u4", text: "question four", turn_index: 4, sender: { kind: "user", execution_id: null, name: null } } },
             reply("earlier message", 2, true),
-            { user_message: { id: "u2", text: "question two", turn_index: 2 } },
+            { user_message: { id: "u2", text: "question two", turn_index: 2, sender: { kind: "user", execution_id: null, name: null } } },
         ]))],
     ];
     const { result } = await run(["read", RUN_ID, "--turn", "4"], routes);

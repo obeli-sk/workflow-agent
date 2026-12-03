@@ -367,9 +367,9 @@ function applySessionInput(event, acceptedAt, turnIndex, shellCompletesTurn, not
         return false;
     }
     if (event.prompt) {
-        const { id, text } = event.prompt;
-        notifications.notify({ user_message: { id, text, turn_index: turnIndex } });
-        pendingMessages.push(userText(text));
+        const { id, text, sender = null } = event.prompt;
+        notifications.notify({ user_message: { id, text, turn_index: turnIndex, sender } });
+        pendingMessages.push(userText(sender?.kind === "peer" ? `[Peer ${sender.name || sender.execution_id || "unknown"} (${sender.execution_id || "unknown session"})]:\n${text}` : text));
         return true;
     }
     // interrupt: nothing is iterating while idle, so this is a stale click.
