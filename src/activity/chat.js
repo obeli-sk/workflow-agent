@@ -328,7 +328,7 @@ async function cmdSend(stdin, args) {
             return fail(1, `chat: no open input offer for ${id}; `
                 + "the session may be between turns, retry shortly\n");
         }
-        const outcome = await putStub(offerId, { ok: { prompt: { id: uniqueId(), text } } });
+        const outcome = await putStub(offerId, { ok: { prompt: { id: uniqueId(), text, sender: parsed.senderId ? { kind: "peer", execution_id: parsed.senderId, name: parsed.senderName || null } : null } } });
         if (outcome === "ok") return ok(`sent to ${id} (offer ${offerId})\n`);
         if (outcome === "stale" && ++staleRetries >= 2) break;
         await sleepMs(SEND_RETRY_MS);
@@ -598,7 +598,7 @@ function projectSessionStarted(started) {
 function projectEvent(value, createdAt) {
     if (value.user_message) {
         const m = value.user_message;
-        return { kind: "user_message", id: str(m.id), text: str(m.text), turn_index: intOrNull(m.turn_index), created_at: createdAt };
+        return { kind: "user_message", id: str(m.id), text: str(m.text), sender: m.sender ?? null, turn_index: intOrNull(m.turn_index), created_at: createdAt };
     }
     if (value.assistant_reply) {
         const rep = value.assistant_reply;
@@ -659,7 +659,7 @@ function renderEvent(ev) {
     const turn = ev.turn_index === null ? "" : `[turn ${ev.turn_index}] `;
     switch (ev.kind) {
         case "user_message":
-            return `${turn}user: ${block(ev.text)}`;
+            return `${turn}${ev.sender?.kind === "peer" ? `peer ${ev.sender.name || ev.sender.execution_id || "unknown"} (${ev.sender.execution_id || "unknown session"})` : ev.sender?.kind === "user" ? "user" : "message (unattributed)"}: ${block(ev.text)}`;
         case "assistant_reply": {
             const parts = [];
             if (ev.text) parts.push(`${turn}assistant: ${block(ev.text)}`);
@@ -780,7 +780,7 @@ function uniqueId() {
 function parseFlags(args) {
     const parsed = {
         positional: [], json: false, system: false, all: false, "top-level": false,
-        watch: false, final: false,
+        watch: false, final: false, senderId: null, senderName: null,
         limit: null, tail: null, turn: null, model: null, effort: null, api: null, name: null,
     };
     for (let i = 0; i < args.length; i++) {
@@ -822,6 +822,8 @@ function parseFlags(args) {
                 parsed.turn = value;
                 continue;
             }
+            case "--sender-id": { const value = take(); if (parsed.senderId === null) parsed.senderId = value; continue; }
+            case "--sender-name": { const value = take(); if (parsed.senderName === null) parsed.senderName = value; continue; }
             case "--model": parsed.model = take(); continue;
             case "--name": parsed.name = take(); continue;
             case "--effort": parsed.effort = take(); continue;

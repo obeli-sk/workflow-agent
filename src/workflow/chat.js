@@ -80,6 +80,9 @@ export function commandHandler(delegate, own, notifications) {
         if (sub === "create" && !hasHelpFlag(rest) && !rest.includes("--top-level")) {
             return createChild(own, rest, delegate, interp);
         }
+        if (sub === "send" && !hasHelpFlag(rest)) {
+            return delegate(interp, ["chat", "send", "--sender-id", own.executionId, "--sender-name", own.name ?? "", ...rest], stdin);
+        }
         if (sub === "watch" && !hasHelpFlag(stripped)) {
             return watchCommand(delegate, interp, rest);
         }

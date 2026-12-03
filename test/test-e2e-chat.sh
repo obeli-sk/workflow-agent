@@ -190,7 +190,7 @@ e2e_wait_until projection_check "$CHILD_ID" check-user-message "hello from e2e" 
     || { echo "injected message was not projected: $PROJECTION" >&2; exit 1; }
 
 echo ">>> chat read renders the injected turn"
-READ_OUT="$(chat_until "[\"\",[\"read\",\"$CHILD_ID\"]]" grep -q "\[turn 0\] user: hello from e2e")"
+READ_OUT="$(chat_until "[\"\",[\"read\",\"$CHILD_ID\"]]" grep -q "\[turn 0\] message (unattributed): hello from e2e")"
 grep -q "backend fake" <<<"$READ_OUT"
 
 echo ">>> chat send to a bogus session fails cleanly"

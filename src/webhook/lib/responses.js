@@ -186,6 +186,7 @@ function appendSessionEvent(target, event, response) {
         target.userMessages.push({
             id: message.id || "",
             text: message.text || "",
+            sender: message.sender || null,
             created_at: createdAt,
             turn_index: Number.isInteger(message.turn_index) ? message.turn_index : null,
         });

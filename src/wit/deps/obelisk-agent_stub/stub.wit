@@ -1,9 +1,16 @@
 package obelisk-agent:stub;
 
 interface stub {
+  record message-sender {
+    kind: string,
+    execution-id: option<string>,
+    name: option<string>,
+  }
+
   record prompt-input {
     id: string,
     text: string,
+    sender: option<message-sender>,
   }
 
   record shell-input {
@@ -71,6 +78,7 @@ interface stub {
     id: string,
     text: string,
     turn-index: u64,
+    sender: option<message-sender>,
   }
 
   record agent-error-event {

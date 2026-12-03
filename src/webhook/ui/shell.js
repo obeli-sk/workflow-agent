@@ -124,6 +124,9 @@ const SHELL_HTML = `<!doctype html>
   .bubble pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; }
   .bubble.user { background: var(--accent-bg); border: 1px solid var(--accent-line); margin-left: auto; max-width: 85%; width: fit-content; min-width: 40%; }
   .bubble.user .label { color: var(--accent); }
+  .bubble.peer { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); }
+  .bubble.peer .label { text-transform: none; overflow-wrap: anywhere; }
+  .peer-execution-id { display: block; margin-bottom: 0.45em; font: 0.8em var(--mono); color: var(--muted); overflow-wrap: anywhere; }
   .bubble.final { background: var(--ok-bg); border: 1px solid var(--ok-line); }
   .bubble.error { background: var(--err-bg); border: 1px solid var(--err-line); color: var(--err); }
   .bubble.thinking { background: none; border: 0; border-left: 2px solid var(--think-line); border-radius: 0; padding: 0.1em 0 0.1em 0.85em; color: var(--muted); }
@@ -926,6 +929,7 @@ function buildCachedTurns(initialPromptAt, initialPrompt) {
     kind: 'user_message',
     id: msg.id || '',
     text: msg.text,
+    sender: msg.sender || null,
     created_at: startsById.get(msg.id)?.created_at || msg.created_at,
     turn_index: msg.turn_index,
   });
@@ -1609,7 +1613,17 @@ function renderTurnGroup(group, ordinal) {
   let body = '';
   for (const item of group.items) {
     if (item.kind === 'user_message') {
-      body += '<div class="bubble user"><div class="label">user</div>' + preBlock(item.text) + '</div>';
+      const sender = item.sender;
+      if (sender?.kind === "peer") {
+        body += '<div class="bubble peer"><div class="label">Peer'
+          + (sender.name ? ': ' + esc(sender.name) : '') + '</div>'
+          + (sender.execution_id ? '<code class="peer-execution-id">' + esc(sender.execution_id) + '</code>' : '<div class="label">Execution ID unavailable</div>')
+          + preBlock(item.text) + '</div>';
+      } else {
+        const human = sender?.kind === "user";
+        body += '<div class="bubble' + (human ? ' user' : '') + '"><div class="label">'
+          + (human ? 'user' : 'message (unattributed)') + '</div>' + preBlock(item.text) + '</div>';
+      }
     } else if (item.kind === 'question') {
       body += '<div class="bubble"><div class="label">question</div>'
         + renderedMarkdownHtml('ask-question', item.text) + '</div>';
@@ -1972,6 +1986,7 @@ async function sendToAgent(runId, text) {
   const optimisticMessage = {
     id,
     text: t,
+    sender: { kind: "user", execution_id: null, name: null },
     created_at: new Date().toISOString(),
   };
   if (state.transcript) mergeUserMessages(state.transcript.user_messages, [optimisticMessage]);
