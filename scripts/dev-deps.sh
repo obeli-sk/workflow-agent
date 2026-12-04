@@ -8,3 +8,7 @@ cd "$(dirname "$0")/.."
 
 rm -f dev-deps.txt
 obelisk --version >> dev-deps.txt
+# Built for x86_64 Linux only.
+if command -v obelisknet-local >/dev/null; then
+    obelisknet-local --version >> dev-deps.txt
+fi
