@@ -246,10 +246,11 @@ switch (command) {
         process.stderr.write(result?.ok?.stderr ?? JSON.stringify(result?.err ?? result));
         break;
     }
-    case "shell-event-stdout": {
+    case "shell-event-stdout":
+    case "shell-event-stderr": {
         const event = json()?.transcript?.shell_events?.find((candidate) => candidate.id === process.argv[3]);
         if (!event) process.exit(1);
-        process.stdout.write(shellStream(event.result, "stdout"));
+        process.stdout.write(shellStream(event.result, command.slice("shell-event-".length)));
         break;
     }
     case "check-current-id": {
