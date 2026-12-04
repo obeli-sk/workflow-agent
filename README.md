@@ -269,6 +269,10 @@ failure before repeating an action. `browser steps ID --idempotency-key KEY`
 can retrieve a completed batch's cached result while its key remains in the
 session's last 16 keys. A key must identify the same batch.
 
+Steps, status, and logs require the root execution that opened the browser session.
+Later activities in the same agent run can use it. Listing and dropping sessions work across
+runs so an agent can clean up sessions left open by an earlier execution.
+
 Sessions end on expiry, restart, crash or memory exhaustion. Create a new one
 explicitly when needed. Lightpanda supports DOM interaction, HTML and Markdown,
 but has no screenshots. The agent operates within the configured host policy.
@@ -276,7 +280,8 @@ but has no screenshots. The agent operates within the configured host policy.
 Locally, `just serve` starts
 [obelisknet-local](https://github.com/obeli-sk/obelisknet-local), the cloud's
 browser service with the same Lightpanda release, when it is on `PATH` (the dev
-shell provides it on x86_64 Linux) and `BROWSER_URL` is unset. `server.toml`
+shell provides it on x86_64 Linux) and `BROWSER_URL` is unset. Bubblewrap needs
+unprivileged user namespaces. `server.toml`
 serves the `debug` server on `127.0.0.1:9092`, which the service reads as the
 only destination of debug sessions, and adds the calling execution's ID to
 requests to the service. Export the same `OBELISK_API_TOKEN` to the server

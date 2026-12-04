@@ -67,7 +67,7 @@ const browserSection = (debugUrl) =>
     "JSON\n" +
     "browser session drop \"$session\"\n" +
     "```\n\n" +
-    "- Use the actual page URL and reuse the session for related interactions; drop it when finished, since the integration allows only a few concurrent sessions. `browser session list` shows open sessions and the executions that created them; drop ones you left behind. `browser session status ID` reports expiry; create a new session explicitly after expiry, restart, or memory exhaustion.\n" +
+    "- Use the actual page URL and reuse the session for related interactions in this agent run. Steps, status, and logs require the root execution that opened the session. `browser session list` and `browser session drop ID` work across runs for cleanup. Drop sessions when finished, since the integration allows only a few concurrent sessions. `browser session status ID` reports expiry; create a new session explicitly after expiry, restart, or memory exhaustion.\n" +
     "- Page, redirect, login, and asset hosts must be allowed by the browser integration's configured host policy. Failed batches exit nonzero with partial results, denied_hosts and denied_requests on stdout; inspect those results. `browser session log ID` lists every request the session made, allowed or denied, including between batches.\n" +
     "- After an ambiguous failure, inspect the current page before repeating an action. `browser steps ID --idempotency-key KEY` can retrieve a completed batch's cached result while its key remains among the session's last 16 keys; reuse a key only for the same batch.\n" +
     "- Use `sensitive:true` on secret fills to redact later results. The browser supports DOM interaction and HTML/Markdown content, but has no screenshots.\n" +

@@ -92,12 +92,12 @@ function output(stdout, exit_code = 0, stderr = "") {
 
 function help() {
     return `Usage:
-  browser session list                     Open sessions as JSON, oldest first
+  browser session list                     Open sessions across runs as JSON, oldest first
   browser session create [--ttl SECONDS] [--debug] [--user-agent UA]
                                            Print only the new session id
   browser session status ID                Print JSON status, including expires_at
   browser session log ID [--after SEQ]     Print what the session loaded, was denied and ran
-  browser session drop ID                  End the session and print JSON
+  browser session drop ID                  End the session from any run and print JSON
   browser steps ID [--idempotency-key KEY]  Read {"steps":[...]} from stdin; print JSON
 
 Example:
@@ -121,7 +121,8 @@ Step ops:
   add exact:true or nth:0 to refine a locator. At most 100 steps per batch.
 
 Requires the browser integration. Page destinations, including redirects and
-assets, must be allowed by its allowed_host entries; session log shows what was denied. Lightpanda has no screenshots.
+assets, must be allowed by its allowed_host entries; session log shows what was denied. Steps, status,
+and logs require the root execution that opened the session. Lightpanda has no screenshots.
 Sessions can expire or end on restart or OOM; inspect status and create a new one
 when needed. Do not automatically repeat actions after an ambiguous failure.
 Batches stop on the first failed step and exit nonzero, preserving their results
