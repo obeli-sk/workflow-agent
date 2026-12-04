@@ -119,5 +119,9 @@ jobs:
       - name: Populate the nix store
         run: nix develop --command echo
 
+      # obelisknet-local runs the browser in rootless Bubblewrap, which needs user namespaces.
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: e2e suites
         run: nix develop --command just test-e2e
