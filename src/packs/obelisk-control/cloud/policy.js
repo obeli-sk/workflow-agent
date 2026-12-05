@@ -38,7 +38,7 @@ export function appConfig(text, path = "app.toml") {
         validateCloudAppName(toml.app_name);
     } catch (error) {
         // PORT: app.rs's `generate_app_name_hint`.
-        const command = path === "app.toml" ? "obelisk generate app-name" : `obelisk generate app-name -a ${path}`;
+        const command = path === "app.toml" ? "obelisk generate app-name --update-app-config" : `obelisk generate app-name --update-app-config ${path}`;
         throw `invalid \`app_name\` in ${path}; set a random one with \`${command}\`\n\nCaused by:\n    ${error}`;
     }
 

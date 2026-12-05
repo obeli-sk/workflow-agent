@@ -17,11 +17,11 @@ Install the Obelisk CLI and `jq`.
 ```sh
 git clone https://github.com/obeli-sk/workflow-agent.git
 cd workflow-agent
-APP_NAME=$(obelisk generate app-name)
+APP_NAME=$(obelisk generate app-name --update-app-config)
 ```
 
-`obelisk generate app-name` writes a unique name to `app.toml`. Run it once for
-each new app.
+`obelisk generate app-name --update-app-config` writes a unique name to
+`app.toml`. Run it once for each new app.
 
 ### 2. Create a cloud token and push the app
 

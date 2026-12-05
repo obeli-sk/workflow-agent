@@ -977,18 +977,22 @@ test("deployment pull defaults to the active deployment", () => {
     assert.match(out.stderr, /^Pulling active deployment Dep_1\n/);
 });
 
-test("generate app-name sets the root app_name and keeps the rest", () => {
+test("generate app-name prints only, --update-app-config sets the root app_name and keeps the rest", () => {
     const i = interp();
-    i.vfs.writeFile("/workspace/app.toml", '# keep\napp_name = "old"\n\n[env_vars]\napp_name = "kept"\n');
-    const out = run(i, ["generate", "app-name"], fakeCloud());
+    const original = '# keep\napp_name = "old"\n\n[env_vars]\napp_name = "kept"\n';
+    i.vfs.writeFile("/workspace/app.toml", original);
+    const printed = run(i, ["generate", "app-name"], fakeCloud());
+    assert.equal(printed.stderr, "");
+    assert.equal(i.vfs.readFile("/workspace/app.toml"), original);
+    const out = run(i, ["generate", "app-name", "--update-app-config"], fakeCloud());
     const name = out.stdout.trim();
     assert.match(name, /^[a-z]+-[a-z]+$/);
     assert.ok(name.length <= 20);
     assert.equal(out.stderr, "Updated app_name in app.toml\n");
     assert.equal(i.vfs.readFile("/workspace/app.toml"), `# keep\napp_name = "${name}"\n\n[env_vars]\napp_name = "kept"\n`);
-    const printed = run(i, ["generate", "app-name", "--print-only"], fakeCloud());
-    assert.equal(printed.stderr, "");
-    assert.equal(i.vfs.readFile("/workspace/app.toml").includes(name), true);
+    i.vfs.writeFile("/workspace/other.toml", 'app_name = "x"\n');
+    const other = run(i, ["generate", "app-name", "--update-app-config", "other.toml"], fakeCloud());
+    assert.equal(i.vfs.readFile("/workspace/other.toml"), `app_name = "${other.stdout.trim()}"\n`);
 });
 
 test("deployment submit reports server rejections like the real CLI", () => {
