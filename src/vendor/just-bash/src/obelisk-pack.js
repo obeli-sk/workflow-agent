@@ -1889,9 +1889,9 @@ function executeGenerate(interp, args, generate, out) {
         return;
     }
     if (action === "app-name") {
-        const { opts } = parseOptions(rest, { "-a": "--app-config", "--app-config": true, "--print-only": false }, []);
         const name = randomAppName();
-        if (!opts["--print-only"]) updateAppName(interp, opts["--app-config"], name, out);
+        const configPath = updateAppConfigArg(rest);
+        if (configPath !== undefined) updateAppName(interp, configPath, name, out);
         out.stdout += `${name}\n`;
         return;
     }
@@ -1901,12 +1901,24 @@ function executeGenerate(interp, args, generate, out) {
 // PORT: real obelisk `generate new [NAME]`, except `--template` is required.
 // The template is read from the `obelisk` repo at the operator-pinned
 // `OBELISK_VERSION` ref, so it never drifts from the cloud's servers.
-// PORT: generate.rs's `Generate::AppName`: updates `--app-config`, or ./app.toml if present.
-function updateAppName(interp, configPath, name, out) {
-    const path = configPath ?? APP_POLICY_FILE;
+// PORT: args.rs's `--update-app-config [PATH]`: optional value, default ./app.toml.
+function updateAppConfigArg(args) {
+    let path;
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg.startsWith("--update-app-config=")) path = arg.slice("--update-app-config=".length);
+        else if (arg === "--update-app-config") {
+            const next = args[i + 1];
+            path = next !== undefined && !next.startsWith("-") ? args[++i] : APP_POLICY_FILE;
+        } else throw new UsageError(`unexpected argument '${arg}' found`);
+    }
+    return path;
+}
+
+// PORT: generate.rs's `Generate::AppName` with `--update-app-config`.
+function updateAppName(interp, path, name, out) {
     const resolved = interp.resolvePath(path);
     if (!interp.vfs.exists(resolved) || interp.vfs.isDir(resolved)) {
-        if (configPath === undefined) return;
         throw `cannot read app config ${path}: No such file or directory (os error 2)`;
     }
     const text = interp.vfs.readFile(resolved);
@@ -2214,7 +2226,7 @@ Usage: obelisk generate <COMMAND>
 Commands:
   deployment  Print a default deployment.toml with every option documented
   new         Create a JS starter app in a new NAME directory, or in the current directory if unnamed
-  app-name    Print a random app name; also set it in the app config: [-a APP_CONFIG (default ./app.toml if present)] [--print-only]
+  app-name    Print a random app name: [--update-app-config [PATH] (also set app_name, default ./app.toml)]
 `;
 
 // Templates are discovered on GitHub so the list never drifts from the pinned obelisk.
