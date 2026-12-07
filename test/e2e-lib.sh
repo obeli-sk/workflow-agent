@@ -48,7 +48,7 @@ e2e_init() {
     E2E_TMP="$(mktemp -d -t "${suite}-XXXXXX")"
     E2E_API_URL="http://127.0.0.1:${api_port}"
     E2E_SERVER_PID=""
-    E2E_GITHUB_PID=""
+    E2E_EXAMPLES_PID=""
     E2E_DEPLOYMENTS=()
 
     export OBELISK_API_TOKEN="$token"
@@ -64,8 +64,8 @@ e2e_init() {
     export APPS_JSON="[]"
     # Closed port, so no suite reaches a real LLM on the 9190 default; interrupt sets its own fake.
     export LLM_BASE_URL="http://127.0.0.1:9"
-    # Closed port, so no suite reaches the real GitHub API; mount suites start their own mock.
-    export GITHUB_API_URL="http://127.0.0.1:9"
+    # Closed port, so no suite reaches obeli.sk for example mounts; mount suites start their own mock.
+    export EXAMPLES_URL="http://127.0.0.1:9"
     # No live docs fetch at session start; the system prompt keeps its placeholder.
     export DOCS_URLS_JSON="[]"
 
@@ -74,21 +74,21 @@ e2e_init() {
     trap 'exit 130' INT TERM
 }
 
-e2e_github_listening() {
-    E2E_GITHUB_PORT="$(sed -n 's/^fake github listening on //p' "$E2E_TMP/github.log")"
-    [[ -n "$E2E_GITHUB_PORT" ]]
+e2e_examples_listening() {
+    E2E_EXAMPLES_PORT="$(sed -n 's/^fake examples listening on //p' "$E2E_TMP/examples.log")"
+    [[ -n "$E2E_EXAMPLES_PORT" ]]
 }
 
-# Serves each owner/repo=DIR through test/e2e-github-server.mjs and points the mount activity at it.
-e2e_start_github_mock() {
-    node "$ROOT/test/e2e-github-server.mjs" "$@" > "$E2E_TMP/github.log" 2>&1 &
-    E2E_GITHUB_PID=$!
-    e2e_wait_until e2e_github_listening || { echo "fake github did not start: $(cat "$E2E_TMP/github.log")" >&2; return 1; }
-    export GITHUB_API_URL="http://127.0.0.1:${E2E_GITHUB_PORT}"
+# Serves each name=DIR through test/e2e-examples-server.mjs and points the mount activity at it.
+e2e_start_examples_mock() {
+    node "$ROOT/test/e2e-examples-server.mjs" "$@" > "$E2E_TMP/examples.log" 2>&1 &
+    E2E_EXAMPLES_PID=$!
+    e2e_wait_until e2e_examples_listening || { echo "fake examples did not start: $(cat "$E2E_TMP/examples.log")" >&2; return 1; }
+    export EXAMPLES_URL="http://127.0.0.1:${E2E_EXAMPLES_PORT}/docs"
 }
 
 e2e_cleanup() {
-    [[ -z "$E2E_GITHUB_PID" ]] || kill "$E2E_GITHUB_PID" 2>/dev/null || true
+    [[ -z "$E2E_EXAMPLES_PID" ]] || kill "$E2E_EXAMPLES_PID" 2>/dev/null || true
     if [[ -n "$E2E_SERVER_PID" ]]; then
         echo ">>> stopping isolated obelisk server (pid $E2E_SERVER_PID)"
         kill -SIGINT "$E2E_SERVER_PID" 2>/dev/null || true

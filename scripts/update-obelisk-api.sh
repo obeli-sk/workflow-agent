@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Vendors the Obelisk API client from the `obelisk` flake input, so one pin covers the runtime and the API.
+# Vendors the Obelisk API client and the `obelisk generate new` starter templates from the `obelisk`
+# flake input, so one pin covers the runtime, the API, and the templates.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=update
@@ -19,6 +20,7 @@ case "$kind" in
     *) echo "Unknown API client language: $kind" >&2; exit 2 ;;
 esac
 dest=src/vendor/obelisk-api
+templates=src/vendor/obelisk-templates.js
 source=$(nix eval --raw --impure --expr \
     '(builtins.fetchTree (builtins.fromJSON (builtins.readFile ./flake.lock)).nodes.obelisk.locked).outPath')
 if [[ "$mode" == check ]]; then
@@ -27,6 +29,7 @@ if [[ "$mode" == check ]]; then
         diff -ru "$source/$artifact/$f" "$dest/$f" || status=1
     done
     diff -u "$source/assets/openapi/lifecycle.json" assets/schemas/obelisk-openapi.json || status=1
+    diff -u <(node scripts/gen-obelisk-templates.mjs "$source/examples/templates") "$templates" || status=1
     exit "$status"
 else
     rm -rf "$dest"
@@ -37,4 +40,5 @@ else
     chmod -R u+w "$dest"
     cp "$source/assets/openapi/lifecycle.json" assets/schemas/obelisk-openapi.json
     chmod u+w assets/schemas/obelisk-openapi.json
+    node scripts/gen-obelisk-templates.mjs "$source/examples/templates" > "$templates"
 fi

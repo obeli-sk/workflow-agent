@@ -32,7 +32,7 @@ test("deployment submit invokes a separate retryable activity for each requested
         },
     }, {});
     const bash = new Bash({ cwd: "/workspace" });
-    bash.registerCommand("obelisk", commandHandler(null, cloud));
+    bash.registerCommand("obelisk", commandHandler(cloud));
     bash.vfs.writeFile("/workspace/deployment.toml", sources.map((_, index) => `[[activity_js]]\nlocation = "${index}.js"\n`).join(""));
     sources.forEach((source, index) => bash.vfs.writeFile(`/workspace/${index}.js`, source));
     const result = bash.exec("obelisk cloud app deployment submit --app demo --deployment-id Dep_01ARZ3NDEKTSV4RRFFQ69G5FAV");

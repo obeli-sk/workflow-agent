@@ -78,8 +78,8 @@ WORKFLOW_AGENT_CLOUD_TOKEN="$(cat "$TOKEN_FILE")" obelisk cloud app push \
 ```
 
 This uploads `app.toml`, `deployment.toml`, and the JavaScript sources, then
-activates the deployment. The app uses your account's LLM and GitHub
-integrations for model access and repository mounts.
+activates the deployment. The app uses your account's LLM integration for
+model access.
 
 After the push succeeds, remove the temporary credential file.
 
@@ -211,19 +211,21 @@ curl -H 'Accept: text/markdown' https://obeli.sk/docs/latest/js/js-workflows/
 Agents follow the index links for the target version, preserving resolved links,
 code blocks and tables without the HTML navigation.
 
-JS example apps from the [app catalog](https://obeli.sk/docs/latest/apps/) and the
-`website` repo (the docs' Markdown sources) are mounted read-only under
-`/workspace/github/<name>`. Override the list with `APPS_JSON`:
+JS example apps from the [app catalog](https://obeli.sk/docs/latest/apps/) are
+mounted read-only under `/workspace/examples/<name>`. Each one is the text-only
+tarball the website publishes next to the docs,
+`$EXAMPLES_URL/$OBELISK_VERSION/<name>.tar.gz` (defaults `https://obeli.sk/docs`
+and `latest`); `examples.json` beside them names the commit each was cut from.
+A session pins that commit on first access and refuses reads if the example is
+republished mid-session. Override the list with `APPS_JSON`:
 
 ```sh
-export APPS_JSON='[{"name":"demo-tutorial","repo":"demo-tutorial","ref":"main"}]'
+export APPS_JSON='[{"name":"demo-tutorial","description":"JS: the tutorial app"}]'
 ```
 
-Each entry is `{name, repo}` plus optional `owner` (default `obeli-sk`), `ref`
-(default `main`) and a short `description`. Locally the mounts read GitHub
-anonymously (60 requests/hour per IP). On ObeliskNet the `github` cloud
-integration sets `GITHUB_API_URL` to the integrations proxy, which uses the app
-owner's GitHub credentials. GitHub enforces repository permissions.
+`obelisk generate new --template <TEMPLATE>` writes the templates vendored from
+obelisk's `examples/templates` by `scripts/update-obelisk-api.sh`, without
+network access.
 
 ## The shell
 

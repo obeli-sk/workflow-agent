@@ -19,6 +19,7 @@ import { base64Decode, sha256Hex } from "./commands/hash.js";
 import { utf8Decode, utf8Encode } from "./utf8.js";
 import { randomAppName } from "./obelisk-app-names.js";
 import { DEPLOYMENT_TEMPLATE } from "./obelisk-deployment-template.js";
+import { TEMPLATES } from "../../obelisk-templates.js";
 import { isCasNamespacedDigest } from "./fs.js";
 import { parseToml } from "../../../packs/obelisk-control/cloud/toml.js";
 import { draftArg, draftChanges, draftValues, endpoints, errorMessage, humanOutput, lifecycleOutcome, renderSummary } from "../../../packs/obelisk-control/cloud/output.js";
@@ -31,33 +32,24 @@ const APP_API_GROUPS = ["execution", "component", "deployment", "admin"];
 const LIFECYCLE_COMMANDS = ["apply", "enable", "disable", "delete"];
 const DEPLOYMENT_ID = /^Dep_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-const TEMPLATE_OWNER = "obeli-sk";
-const TEMPLATE_REPO = "obelisk";
-const TEMPLATES_ROOT = "examples/templates";
-// Used when OBELISK_VERSION is not a ref (`latest`) or its templates are missing.
-const TEMPLATE_FALLBACK_REF = "main";
-
 // A command-line error, reported like clap's (exit 2).
 class UsageError extends Error {}
 // The failure is already on stderr; exit 1 without an `Error:` line.
 const ALREADY_PRINTED = Symbol("already printed");
 
-// Build the `obelisk` custom-command handler. `generate` is
-// `{ obeliskVersion, githubContents }`: the obelisk repo ref and the
-// `obelisk-agent:mounts/apps.request` import `generate new` fetches the
-// starter app with.
-export function commandHandler(generate, cloud) {
-    return (interp, args, stdin) => executeObelisk(interp, args.slice(1), stdin, generate, cloud);
+// Build the `obelisk` custom-command handler.
+export function commandHandler(cloud) {
+    return (interp, args, stdin) => executeObelisk(interp, args.slice(1), stdin, cloud);
 }
 
 // Directly callable by tests; `args` does NOT include the command name itself.
-export function executeObelisk(interp, args, stdin, generate, cloud) {
+export function executeObelisk(interp, args, stdin, cloud) {
     const out = { stdout: "", stderr: "" };
     try {
         if (args[0] === "cloud") return executeCloud(interp, args.slice(1), stdin, cloud, out);
         if (args.length === 0 || isHelpFlag(args[0])) return { ...out, stdout: helpText, exitCode: 0 };
         if (args[0] === "generate") {
-            executeGenerate(interp, args.slice(1), generate, out);
+            executeGenerate(interp, args.slice(1), out);
             return { ...out, exitCode: 0 };
         }
         throw new UsageError(`unrecognized subcommand '${args[0]}'`);
@@ -1866,16 +1858,16 @@ active ID is \`obelisk cloud app deployment active --app NAME\`) and edit the pu
 `;
 }
 
-// `generate deployment` echoes a template baked in at build time;
-// `generate new` fetches the starter app from GitHub at `generate.obeliskVersion`.
-function executeGenerate(interp, args, generate, out) {
+// `generate deployment` and `generate new` use templates vendored from the
+// pinned obelisk at build time (scripts/update-obelisk-api.sh).
+function executeGenerate(interp, args, out) {
     const [action, ...rest] = args;
     if (action === undefined || isHelpFlag(action)) {
         out.stdout += generateHelp;
         return;
     }
     if (helpRequested(rest)) {
-        out.stdout += action === "new" ? generateNewHelp(generate) : action === "deployment" ? generateDeploymentHelp : generateHelp;
+        out.stdout += action === "new" ? generateNewHelp() : action === "deployment" ? generateDeploymentHelp : generateHelp;
         return;
     }
     if (action === "deployment") {
@@ -1885,7 +1877,7 @@ function executeGenerate(interp, args, generate, out) {
     }
     if (action === "new") {
         const { opts, positionals } = parseOptions(rest, { "--template": true }, ["NAME"]);
-        out.stdout += generateNew(interp, positionals[0], opts["--template"], generate, out);
+        out.stdout += generateNew(interp, positionals[0], opts["--template"], out);
         return;
     }
     if (action === "app-name") {
@@ -1898,9 +1890,6 @@ function executeGenerate(interp, args, generate, out) {
     throw new UsageError(`unrecognized subcommand '${action}'`);
 }
 
-// PORT: real obelisk `generate new [NAME]`, except `--template` is required.
-// The template is read from the `obelisk` repo at the operator-pinned
-// `OBELISK_VERSION` ref, so it never drifts from the cloud's servers.
 // PORT: args.rs's `--update-app-config [PATH]`: optional value, default ./app.toml.
 function updateAppConfigArg(args) {
     let path;
@@ -1942,13 +1931,12 @@ function withAppName(text, name) {
     return `${root}${root === "" || root.endsWith("\n") ? "" : "\n"}${line}\n${rest}`;
 }
 
-function generateNew(interp, name, template, generate, out) {
-    if (!template) {
-        const { ref, names } = listTemplates(generate);
-        throw `generate new: --template is required; templates at ${TEMPLATE_OWNER}/${TEMPLATE_REPO}@${ref}: ${names.join(", ")}`;
-    }
-    if (!/^[A-Za-z0-9._-]+$/.test(template) || template === "." || template === "..") {
-        throw `generate new: invalid template name '${template}'`;
+// PORT: real obelisk `generate new [NAME]`, except `--template` is required.
+function generateNew(interp, name, template, out) {
+    const names = Object.keys(TEMPLATES).join(", ");
+    if (!template) throw `generate new: --template is required; templates: ${names}`;
+    if (!Object.hasOwn(TEMPLATES, template)) {
+        throw new UsageError(`invalid value '${template}' for '--template <TEMPLATE>'\n  [possible values: ${names}]`);
     }
     const appName = generatedAppName(name ?? basename(interp.cwd), out);
     const outputDir = name !== undefined ? interp.resolvePath(name) : interp.cwd;
@@ -1956,13 +1944,10 @@ function generateNew(interp, name, template, generate, out) {
         throw `cannot create new app directory ${outputDir}: File exists`;
     }
 
-    const templatePath = `${TEMPLATES_ROOT}/${template}`;
-    const files = withTemplateRef(generate, templatePath, (repo) => {
-        const collected = [];
-        collectTemplateFiles(generate.githubContents, repo, templatePath, "", collected, appName);
-        if (collected.length === 0) throw "contains no files";
-        return collected;
-    });
+    const files = TEMPLATES[template].map(([relative, contents]) => [
+        relative,
+        relative === APP_POLICY_FILE ? contents.replaceAll("__APP_NAME__", appName) : contents,
+    ]);
     files.push(["README.md", sandboxReadme(appName)]);
     for (const [relative] of files) {
         const path = `${outputDir}/${relative}`;
@@ -1976,50 +1961,6 @@ function generateNew(interp, name, template, generate, out) {
         stdout += `Generated ${JSON.stringify(path)}\n`;
     }
     return stdout;
-}
-
-function listTemplates(generate) {
-    let ref = "";
-    const names = withTemplateRef(generate, TEMPLATES_ROOT, (repo) => {
-        ref = repo.ref;
-        const entries = decodeJson(generate.githubContents("list", JSON.stringify({ ...repo, path: TEMPLATES_ROOT })));
-        if (!Array.isArray(entries)) throw "list did not return a JSON array";
-        return entries.filter((entry) => entry?.type === "dir").map((entry) => entry.name);
-    });
-    return { ref, names };
-}
-
-// Runs `fetch` at OBELISK_VERSION, retrying at TEMPLATE_FALLBACK_REF when that fails.
-function withTemplateRef(generate, path, fetch) {
-    const pinned = generate.obeliskVersion && generate.obeliskVersion !== "latest" ? generate.obeliskVersion : "";
-    const refs = pinned && pinned !== TEMPLATE_FALLBACK_REF ? [pinned, TEMPLATE_FALLBACK_REF] : [TEMPLATE_FALLBACK_REF];
-    const errors = [];
-    for (const ref of refs) {
-        try {
-            return fetch({ owner: TEMPLATE_OWNER, repo: TEMPLATE_REPO, ref });
-        } catch (error) {
-            errors.push(`${TEMPLATE_OWNER}/${TEMPLATE_REPO}@${ref}:${path}: ${error}`);
-        }
-    }
-    throw `cannot fetch the starter template from ${errors.join("; ")}`;
-}
-
-// Depth-first listing of the template tree; `relative` is the path under
-// `root`, collected as `[relative file path, contents]`.
-function collectTemplateFiles(githubContents, repo, root, relative, files, appName) {
-    const remote = relative === "" ? root : `${root}/${relative}`;
-    const entries = decodeJson(githubContents("list", JSON.stringify({ ...repo, path: remote })));
-    if (!Array.isArray(entries)) throw "list did not return a JSON array";
-    for (const entry of entries) {
-        if (typeof entry?.name !== "string") throw `list entry without a name: ${JSON.stringify(entry)}`;
-        const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
-        if (entry.type === "dir") {
-            collectTemplateFiles(githubContents, repo, root, child, files, appName);
-        } else if (child !== "README.md") {
-            const contents = githubContents("read", JSON.stringify({ ...repo, path: `${root}/${child}` }));
-            files.push([child, child === APP_POLICY_FILE ? contents.replaceAll("__APP_NAME__", appName) : contents]);
-        }
-    }
 }
 
 // PORT: generate.rs: a name failing `validate_app_name` is replaced by a random one.
@@ -2229,14 +2170,8 @@ Commands:
   app-name    Print a random app name: [--update-app-config [PATH] (also set app_name, default ./app.toml)]
 `;
 
-// Templates are discovered on GitHub so the list never drifts from the pinned obelisk.
-function generateNewHelp(generate) {
-    let values;
-    try {
-        values = `[possible values: ${listTemplates(generate).names.join(", ")}]`;
-    } catch (error) {
-        values = `(templates could not be listed: ${message(error)})`;
-    }
+function generateNewHelp() {
+    const values = `[possible values: ${Object.keys(TEMPLATES).join(", ")}]`;
     return `Create a JS starter app in a new NAME directory, or in the current directory if unnamed.
 Push it from that directory with \`obelisk cloud app push\`.
 

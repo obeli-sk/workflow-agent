@@ -31,13 +31,14 @@ test("discover parses PROGRAMS_JSON/APPS_JSON", async () => {
     const config = await withEnv(
         {
             PROGRAMS_JSON: JSON.stringify([{ name: "curl", ffqn: "ns:programs/program.curl", description: "fetch" }]),
-            APPS_JSON: JSON.stringify([{ name: "components", repo: "components" }]),
+            APPS_JSON: JSON.stringify([{ name: "demo-agent" }, { name: "demo-tutorial", description: "JS: tutorial" }]),
         },
         () => discover("E_01XYZ", "", "", null),
     );
     assert.deepEqual(config.programs, [{ name: "curl", ffqn: "ns:programs/program.curl", description: "fetch" }]);
     assert.deepEqual(config.apps, [
-        { name: "components", owner: "obeli-sk", repo: "components", ref: "main", description: "" },
+        { name: "demo-agent", description: "" },
+        { name: "demo-tutorial", description: "JS: tutorial" },
     ]);
 });
 
@@ -119,4 +120,5 @@ test("discover rejects invalid MAX_STEPS", async () => {
 test("discover rejects malformed registries", async () => {
     await assert.rejects(withEnv({ PROGRAMS_JSON: "not json" }, () => discover("E_01XYZ", "", "", null)));
     await assert.rejects(withEnv({ APPS_JSON: JSON.stringify([{ owner: "o" }]) }, () => discover("E_01XYZ", "", "", null)));
+    await assert.rejects(withEnv({ APPS_JSON: JSON.stringify([{ name: "../x" }]) }, () => discover("E_01XYZ", "", "", null)));
 });

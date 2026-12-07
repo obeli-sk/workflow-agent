@@ -17,8 +17,8 @@ export OBELISK_API_URL="$E2E_API_URL"
 export AGENT_MODELS="[]"
 export LLM_BASE_URL="http://127.0.0.1:${UI_PORT}/v1"
 
-export APPS_JSON='[{"name":"components","repo":"components","description":"E2E GitHub mount"}]'
-e2e_start_github_mock "obeli-sk/components=$ROOT/test/e2e-fixtures/components"
+export APPS_JSON='[{"name":"demo","description":"E2E example mount"}]'
+e2e_start_examples_mock "demo=$ROOT/test/e2e-fixtures/demo"
 e2e_start_server
 
 RUN_FFQN="obelisk-agent:workflow/workflow.run-cancellable"
@@ -147,25 +147,24 @@ e2e_wait_until shell_projection \
 echo ">>> shell-only E2E PASS: curl was registered and invoked without starting the agent"
 
 echo ">>> running the obelisk/mount custom commands"
-# The components mount's ref resolves lazily, on its first ls/cat, not at
-# `mount` time: the first `mount` (before anything touches the tree) shows
-# the requested ref (@main); only the second, after the `cat`, shows the
-# commit it pinned to.
-run_shell_turn "shell-e2e-2" "mount && cat /workspace/github/components/README.md && mount && echo --- && obelisk cloud app execution --help"
+# The demo mount's commit resolves lazily, on its first ls/cat, not at
+# `mount` time: only the second `mount`, after the `cat`, shows the commit
+# it pinned to.
+run_shell_turn "shell-e2e-2" "mount && cat /workspace/examples/demo/README.md && mount && echo --- && obelisk cloud app execution --help"
 if [[ "$SHELL_STDOUT" != *"Network-backed mounts"* ]]; then
     echo "mount command did not print the expected header: $SHELL_STDOUT" >&2
     exit 1
 fi
-if [[ "$SHELL_STDOUT" != *"obeli-sk/components@main"* ]]; then
-    echo "mount command did not show the unresolved ref before first access: $SHELL_STDOUT" >&2
+if [[ "$SHELL_STDOUT" != *"demo.tar.gz)"* ]]; then
+    echo "mount command did not show the unresolved example before first access: $SHELL_STDOUT" >&2
     exit 1
 fi
-if [[ ! "$SHELL_STDOUT" =~ obeli-sk/components@[0-9a-f]{40} ]]; then
-    echo "mount command did not show the resolved components commit after first access: $SHELL_STDOUT" >&2
+if [[ ! "$SHELL_STDOUT" =~ demo\.tar\.gz,\ commit\ [0-9a-f]{40} ]]; then
+    echo "mount command did not show the resolved demo commit after first access: $SHELL_STDOUT" >&2
     exit 1
 fi
-if [[ "$SHELL_STDOUT" != *"# Obelisk Components"* ]]; then
-    echo "GitHub components mount did not read README.md: $SHELL_STDOUT" >&2
+if [[ "$SHELL_STDOUT" != *"# Obelisk Demo"* ]]; then
+    echo "demo example mount did not read README.md: $SHELL_STDOUT" >&2
     exit 1
 fi
 if [[ "$SHELL_STDOUT" != *"Usage: obelisk cloud app execution <COMMAND>"* ]]; then
@@ -177,7 +176,7 @@ echo ">>> obelisk/mount E2E PASS"
 echo ">>> checking replay-stable ls formatting and collation"
 run_shell_turn "shell-e2e-ls" "touch b A a B && ls -la"
 LS_ORDER="$(printf '%s\n' "$SHELL_STDOUT" | sed -n 's/^[-d][^ ]* 1 user user [ ]*[0-9][0-9]* Jan  1 00:00 //p' | paste -sd ' ' -)"
-if [[ "$LS_ORDER" != ". .. a A b B github" ]]; then
+if [[ "$LS_ORDER" != ". .. a A b B examples" ]]; then
     echo "ls -la output did not use the replay-stable format/order: $SHELL_STDOUT" >&2
     exit 1
 fi

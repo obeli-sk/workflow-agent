@@ -120,12 +120,12 @@ test("renderAppHelp omits the section when there are no apps", () => {
 
 test("renderAppHelp lists each app as a markdown bullet, with or without a description", () => {
     const text = renderAppHelp([
-        { name: "components", owner: "obeli-sk", repo: "components", ref: "main", description: "reusable Rust activities" },
-        { name: "webui", owner: "obeli-sk", repo: "webui", ref: "main", description: "" },
+        { name: "demo-agent", description: "JS: the starter agent" },
+        { name: "demo-tutorial", description: "" },
     ]);
-    assert.ok(text.includes("# GitHub repos"));
-    assert.ok(text.includes("- `components` (obeli-sk/components@main) - reusable Rust activities\n"));
-    assert.ok(text.includes("- `webui` (obeli-sk/webui@main)\n"));
+    assert.ok(text.includes("# Example repos"));
+    assert.ok(text.includes("- `demo-agent` - JS: the starter agent\n"));
+    assert.ok(text.includes("- `demo-tutorial`\n"));
 });
 
 test("renderSystemPrompt composes the base prompt, shell help, apps, and the prompt tail in order", () => {
@@ -137,17 +137,17 @@ test("renderSystemPrompt composes the base prompt, shell help, apps, and the pro
     const text = renderSystemPrompt(
         "Base instructions.",
         [{ name: "curl", ffqn: "x", description: "fetch" }],
-        [{ name: "components", owner: "obeli-sk", repo: "components", ref: "main", description: "reusable Rust activities" }],
-        "Network-backed mounts\n  /workspace/github/components  GitHub repo, read-only (obeli-sk/components@0123456789abcdef0123456789abcdef01234567)\n",
+        [{ name: "demo-agent", description: "JS: the starter agent" }],
+        "Network-backed mounts\n  /workspace/examples/demo-agent  example repo, read-only (obeli.sk/docs/v0.43.0/demo-agent.tar.gz, commit 0123456789abcdef0123456789abcdef01234567)\n",
         promptTail,
     );
     const baseAt = text.indexOf("Base instructions.");
     const shellAt = text.indexOf("# Shell");
     const helpAt = text.indexOf("registers these external commands");
-    const appsAt = text.indexOf("# GitHub repos");
-    const appEntryAt = text.indexOf("- `components` (obeli-sk/components@main) - reusable Rust activities");
+    const appsAt = text.indexOf("# Example repos");
+    const appEntryAt = text.indexOf("- `demo-agent` - JS: the starter agent");
     const mountsAt = text.indexOf("# Mounts at session start");
-    const pinnedMountAt = text.indexOf("components@0123456789abcdef0123456789abcdef01234567");
+    const pinnedMountAt = text.indexOf("commit 0123456789abcdef0123456789abcdef01234567");
     const userInputAt = text.indexOf("# User input");
     const askUserAt = text.indexOf("ask-user");
     const subagentsAt = text.indexOf("# Subagents");
@@ -164,22 +164,16 @@ test("renderSystemPrompt composes the base prompt, shell help, apps, and the pro
     );
 });
 
-test("renderMount lists reference apps", () => {
-    const apps = [{ name: "components", owner: "obeli-sk", repo: "components", ref: "main" }];
-    const out = renderMount(apps);
-    assert.ok(out.includes("/workspace/github/components  "));
-    assert.ok(out.includes("(obeli-sk/components@main)"));
+test("renderMount lists example repos and their commit once resolved", () => {
+    const apps = [{ name: "demo-agent", description: "" }];
+    const out = renderMount(apps, "v0.43.0");
+    assert.ok(out.includes("/workspace/examples/demo-agent  "), out);
+    assert.ok(out.includes("(obeli.sk/docs/v0.43.0/demo-agent.tar.gz)"), out);
     assert.ok(!out.includes("/workspace/cloud"));
-});
 
-test("renderMount shows the pinned commit once an app's mount has resolved one", () => {
-    const apps = [{ name: "components", owner: "obeli-sk", repo: "components", ref: "main" }];
-    const out = renderMount(apps);
-    assert.ok(out.includes("(obeli-sk/components@main)"), out);
-
-    apps[0].resolvedRef = "0123456789abcdef0123456789abcdef01234567";
-    const pinned = renderMount(apps);
-    assert.ok(pinned.includes("(obeli-sk/components@0123456789abcdef0123456789abcdef01234567)"), pinned);
+    apps[0].commit = "0123456789abcdef0123456789abcdef01234567";
+    const pinned = renderMount(apps, "v0.43.0");
+    assert.ok(pinned.includes("(obeli.sk/docs/v0.43.0/demo-agent.tar.gz, commit 0123456789abcdef0123456789abcdef01234567)"), pinned);
 });
 
 test("validateSlug enforces the kebab-case shape", () => {

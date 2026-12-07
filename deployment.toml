@@ -58,25 +58,22 @@ ${PROGRAMS_JSON:-[
   {"name":"chat","ffqn":"obelisk-agent:programs/program.chat","description":"discover, read, message, and create peer agent sessions on this instance"}
 ]}
 ''' },
-  # Each entry mounts a lazily-listed GitHub repo tree at /workspace/github/<name>
-  # (src/vendor/just-bash/src/obelisk-web.js -> the mount_apps activity below). `owner`
-  # defaults to "obeli-sk" and `ref` to "main" when omitted; `description` is
-  # a terse "Lang: phrase" surfaced verbatim as a bullet in the system
-  # prompt (session-logic.js's renderAppHelp) -
-  # keep it short, the repo's own README.md is the place for detail. The
-  # default list covers the JS example apps and the website (docs sources). Override the whole list to
-  # mount a different set of repos, private forks, or pinned refs.
+  # Each entry mounts an example repo at /workspace/examples/<name>
+  # (src/vendor/just-bash/src/obelisk-web.js -> the mount_apps activity below).
+  # `name` is the tarball the website publishes with the docs of OBELISK_VERSION
+  # (https://obeli.sk/docs/VERSION/NAME.tar.gz, listed in examples.json there);
+  # `description` is a terse "Lang: phrase" surfaced verbatim as a bullet in
+  # the system prompt (session-logic.js's renderAppHelp) - keep it short, the
+  # repo's own README.md is the place for detail.
   { key = "APPS_JSON", value = '''
 ${APPS_JSON:-[
-  {"name":"demo-agent","repo":"demo-agent","description":"JS: the minimal copy-to-start agent (durable loop workflow, LLM client, one tool activity, stub channel, web UI); copy it when asked to build a new agent deployment"},
-  {"name":"demo-tutorial","repo":"demo-tutorial","description":"JS: a small serial/parallel durable workflow tutorial; the fastest way to see the obelisk.* host API used correctly"},
-  {"name":"demo-stargazers","repo":"demo-stargazers","description":"JS: a full webhook -> workflow -> external-API pattern (GitHub star notifications with persistent side effects); deployment-js.toml is the pure-JS version (also has a Rust one)"},
-  {"name":"obelisk-version-monitor","repo":"obelisk-version-monitor","description":"JS: a complete dashboard app (webhook + workflow + UI); reference it when building another operator-facing dashboard"},
-  {"name":"workflow-agent","repo":"workflow-agent","description":"JS: this agent's own source (session loop, just-bash interpreter, activity/pack examples); the reference for extending or debugging yourself"},
-  {"name":"website","repo":"website","description":"Zola: the obeli.sk site; docs page https://obeli.sk/docs/VERSION/PATH/ is the Markdown file content/docs/VERSION/PATH.md (or PATH/_index.md), with docs for unreleased versions too"}
+  {"name":"demo-agent","description":"JS: the minimal copy-to-start agent (durable loop workflow, LLM client, one tool activity, stub channel, web UI); copy it when asked to build a new agent deployment"},
+  {"name":"demo-tutorial","description":"JS: a small serial/parallel durable workflow tutorial; the fastest way to see the obelisk.* host API used correctly"},
+  {"name":"demo-stargazers","description":"JS: a full webhook -> workflow -> external-API pattern (GitHub star notifications with persistent side effects); deployment-js.toml is the pure-JS version (also has a Rust one)"},
+  {"name":"workflow-agent","description":"JS: this agent's own source (session loop, just-bash interpreter, activity/pack examples); the reference for extending or debugging yourself"}
 ]}
 ''' },
-  # The obelisk repo ref `obelisk generate new` fetches its starter app from.
+  # The docs version the session targets and its example mounts come from.
   { key = "OBELISK_VERSION", value = "${OBELISK_VERSION:-latest}" },
 ]
 exec.lock_expiry.seconds = 30
@@ -134,13 +131,12 @@ methods = ["POST"]
 
 # --- Docs: rendered llms.txt over the curl program ----------------------------
 # The session reads the rendered Obelisk docs through the GET-only curl program
-# (their Markdown sources are also mounted, see the website entry in APPS_JSON).
 # Two pieces:
 #
 #   * OBELISK_VERSION pins the doc set to the target runtime's version and is
 #     stated in the system prompt (e.g.
-#     "v0.42.0", matching the site's versioned doc directories and the obelisk
-#     repo tag `obelisk generate new` fetches its starter from). Empty falls
+#     "v0.42.0", matching the site's versioned doc directories, which also
+#     hold the example repos mounted under /workspace/examples). Empty falls
 #     back to `latest`. Set it from the flake lock when pinning matters
 #     (https://obeli.sk/docs/${OBELISK_VERSION}/llms.txt).
 #   * DOCS_URLS_JSON lists llms.txt-style indexes; the descriptor inlines their
@@ -216,25 +212,26 @@ url_regex_suffix = "(/[^/]+)*/models$"
 secrets = [{ name = "LLM_API_KEY", optional = true }]
 replace_in = ["headers"]
 
-# --- Reference mounts: GitHub repo trees ---------------------------------------
-# One activity backs every lazily-listed VFS repo tree the session mounts to
-# browse example apps and docs sources while authoring deployments (APPS_JSON above picks which
-# repos and where; owner/repo/ref travel in params-json, not fixed env vars, so
-# this single block serves them all). Requests are anonymous; in the cloud,
-# GITHUB_API_URL points at the GitHub integration proxy, which authenticates them. The workflow calls
-# (method, params-json) on first `ls`/`cat` under each mount.
+# --- Reference mounts: example repos ------------------------------------------
+# One activity backs every lazily-listed VFS tree the session mounts to browse
+# example apps while authoring deployments (APPS_JSON above picks which). The
+# website publishes each as a text-only tarball beside the docs of every
+# version; the activity fetches it with examples.json and answers one
+# listing or file per call. EXAMPLES_URL points at a local mock in e2e.
 
 [[activity_js]]
 name = "mount_apps"
 ffqn = "obelisk-agent:mounts/apps.request"
 wit = "src/wit"
-location = "src/activity/github-contents.js"
+location = "src/activity/example-mounts.js"
 exec.lock_expiry.seconds = 30
-env_vars = [{ key = "GITHUB_API_URL", value = "${GITHUB_API_URL:-https://api.github.com}" }]
+env_vars = [
+  { key = "EXAMPLES_URL", value = "${EXAMPLES_URL:-https://obeli.sk/docs}" },
+  { key = "OBELISK_VERSION", value = "${OBELISK_VERSION:-latest}" },
+]
 [[activity_js.allowed_host]]
-url_prefix = "${GITHUB_API_URL:-https://api.github.com}/repos"
+url_prefix = "${EXAMPLES_URL:-https://obeli.sk/docs}/"
 methods = ["GET"]
-url_regex_suffix = "/[^/]+/[^/]+/(contents|commits/)"
 
 # --- LLM endpoint: multi-provider client --------------------------------------
 # The only way the agent talks to a model. It speaks a provider-neutral message

@@ -4,77 +4,67 @@ import { Vfs } from "../../../../../src/vendor/just-bash/src/fs.js";
 import { mount } from "../../../../../src/vendor/just-bash/src/obelisk-web.js";
 
 // A fake `apps.request` serving fixtures keyed by `[method, paramsJson]`.
-function fakeGithub(fixtures) {
+function fakeRequest(fixtures) {
     const calls = [];
-    const githubContents = (method, paramsJson) => {
+    const request = (method, paramsJson) => {
         const key = JSON.stringify([method, paramsJson]);
         calls.push(key);
         if (!(key in fixtures)) throw `no fixture for ${key}`;
         return fixtures[key];
     };
-    return { calls, githubContents };
+    return { calls, request };
 }
 
-const RESOLVED_SHA = "0123456789abcdef0123456789abcdef01234567";
-
-function testRepo() {
-    // A fresh object per test: `mount` mutates `resolvedRef` onto it in
-    // place, so tests must not share one across cases.
-    return { owner: "obeli-sk", repo: "components", ref: "main" };
-}
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
 function resolveArgs() {
-    return JSON.stringify(["resolve-ref", JSON.stringify({ owner: "obeli-sk", repo: "components", ref: "main" })]);
+    return JSON.stringify(["resolve", JSON.stringify({ name: "demo" })]);
 }
 
 function args(method, path) {
-    return JSON.stringify([
-        method,
-        JSON.stringify({ owner: "obeli-sk", repo: "components", ref: RESOLVED_SHA, path }),
-    ]);
+    return JSON.stringify([method, JSON.stringify({ name: "demo", commit: COMMIT, path })]);
 }
 
-test("lists and reads through the transport, lazily, pinning the ref on first use", () => {
-    const github = fakeGithub({
-        [resolveArgs()]: RESOLVED_SHA,
+test("lists and reads through the transport, lazily, pinning the commit on first use", () => {
+    const remote = fakeRequest({
+        [resolveArgs()]: COMMIT,
         [args("list", "")]: JSON.stringify([
-            { name: "obelisk", type: "dir" },
-            { name: "README.md", type: "file", sha: "git:readme", size: 5 },
+            { name: "src", type: "dir" },
+            { name: "README.md", type: "file", sha: `${COMMIT}:README.md`, size: 5 },
         ]),
         // Deliberately not valid JSON to guard the regression where the
         // transport re-parsed the body.
-        [args("read", "README.md")]: "# Components\nnot json {",
+        [args("read", "README.md")]: "# Demo\nnot json {",
     });
     const fs = new Vfs();
-    const repo = testRepo();
-    mount(fs, github.githubContents, "/workspace/components", repo);
+    // A fresh object per test: `mount` writes `commit` onto it in place.
+    const app = { name: "demo" };
+    mount(fs, remote.request, "/workspace/examples/demo", app);
 
-    assert.equal(github.calls.length, 0, "mounting itself makes no network call");
-    assert.equal(repo.resolvedRef, undefined, "mounting itself must not resolve the ref");
+    assert.equal(remote.calls.length, 0, "mounting itself makes no network call");
+    assert.equal(app.commit, undefined, "mounting itself must not resolve the commit");
 
-    assert.deepEqual(fs.readdir("/workspace/components"), ["README.md", "obelisk"]);
-    assert.equal(repo.resolvedRef, RESOLVED_SHA, "the ref pins onto the shared repo object");
-    assert.deepEqual(fs.lazyFileRef("/workspace/components/README.md"), {
-        digest: "git:readme",
+    assert.deepEqual(fs.readdir("/workspace/examples/demo"), ["README.md", "src"]);
+    assert.equal(app.commit, COMMIT, "the commit pins onto the shared app object");
+    assert.deepEqual(fs.lazyFileRef("/workspace/examples/demo/README.md"), {
+        digest: `${COMMIT}:README.md`,
         size: 5,
     });
-    assert.equal(fs.readFile("/workspace/components/README.md"), "# Components\nnot json {");
+    assert.equal(fs.readFile("/workspace/examples/demo/README.md"), "# Demo\nnot json {");
 
-    // The ref resolves exactly once, even across the list and the read.
-    const resolveCalls = github.calls.filter((key) => key.startsWith('["resolve-ref"'));
-    assert.equal(resolveCalls.length, 1);
+    // The commit resolves exactly once, even across the list and the read.
+    assert.equal(remote.calls.filter((key) => key.startsWith('["resolve"')).length, 1);
 });
 
 test("an unknown entry type fails the listing silently, like any other list() error", () => {
     // fs.js's _ensureExpanded swallows a throwing provider.list() (marks the
     // directory expanded with no children, never retries) rather than
-    // propagating. The
-    // directory lists empty rather than raising through readdir.
-    const github = fakeGithub({
-        [resolveArgs()]: RESOLVED_SHA,
+    // propagating. The directory lists empty rather than raising through readdir.
+    const remote = fakeRequest({
+        [resolveArgs()]: COMMIT,
         [args("list", "")]: JSON.stringify([{ name: "weird", type: "symlink" }]),
     });
     const fs = new Vfs();
-    mount(fs, github.githubContents, "/workspace/components", testRepo());
-    assert.deepEqual(fs.readdir("/workspace/components"), []);
+    mount(fs, remote.request, "/workspace/examples/demo", { name: "demo" });
+    assert.deepEqual(fs.readdir("/workspace/examples/demo"), []);
 });

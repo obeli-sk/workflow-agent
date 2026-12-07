@@ -1,38 +1,36 @@
-// Lazily-mounted remote directory tree (e.g. a GitHub repo browsed over the
-// network), surfaced as an ordinary VFS folder via `fs.registerWebMount`
-// (src/vendor/just-bash/src/fs.js). One deployed activity backs every mount
-// (uniform stateless-transport signature):
+// Lazily-mounted remote directory tree (an example repo published as a
+// tarball next to the Obelisk docs), surfaced as an ordinary VFS folder via
+// `fs.registerWebMount` (src/vendor/just-bash/src/fs.js). One deployed
+// activity backs every mount (uniform stateless-transport signature):
 //
 //   func(method: string, params-json: string) -> result<string, string>
 //
-// Which repo a given mount browses is carried in params-json (`repo`, below),
-// not baked into the activity, so a session can mount as many repos as its
+// Which example a given mount browses is carried in params-json (`app.name`),
+// not baked into the activity, so a session can mount as many examples as its
 // APPS_JSON registry lists:
 //
-//   "resolve-ref" -> params {owner, repo, ref}, result the commit SHA `ref`
-//             resolves to (a plain string result).
-//   "list" -> params {owner, repo, ref, path: remotePath}, result a JSON
+//   "resolve" -> params {name}, result the commit the published tarball was
+//             cut from (a plain string result).
+//   "list" -> params {name, commit, path: remotePath}, result a JSON
 //             array of {name, type: "file"|"dir", sha, size} entries.
-//   "read" -> params {owner, repo, ref, path: remotePath}, result the file's
-//             raw text body (not JSON - a plain string result).
+//   "read" -> params {name, commit, path: remotePath}, result the file's
+//             text (not JSON - a plain string result).
 //
-// `repo.ref` is a requested ref (usually a branch), which can move
-// mid-session. The first `list`/`read` call resolves it to a commit SHA via
-// `resolve-ref` and caches it onto `repo.resolvedRef`, freezing every later
-// call (and anything reading the same `repo` object, e.g. the `mount`
-// listing) at that commit for the rest of the session.
+// The website can republish an example mid-session. The first `list`/`read`
+// call resolves the commit and caches it onto `app.commit`; the activity
+// refuses later calls once the published commit differs, so the session never
+// mixes two versions of a tree. The `mount` listing reads the same object.
 //
-// `githubContents(method, paramsJson) -> string` is the statically imported
+// `request(method, paramsJson) -> string` is the statically imported
 // `obelisk-agent:mounts/apps.request` (throws a string on error).
 
-// `repo` is `{owner, repo, ref}` (extra fields are ignored), the fixed extra
-// params sent alongside `path` on every list/read call; mutated in place with
-// `resolvedRef` once the ref pins to a commit, so callers holding the same
-// object (e.g. the app registry backing the `mount` listing) see it too.
-export function mount(fs, githubContents, mountDir, repo) {
+// `app` is `{name}` (extra fields are ignored); mutated in place with
+// `commit` once resolved, so callers holding the same object (e.g. the app
+// registry backing the `mount` listing) see it too.
+export function mount(fs, request, mountDir, app) {
     const provider = {
         list(remotePath) {
-            const body = call(githubContents, "list", remotePath, repo);
+            const body = call(request, "list", remotePath, app);
             let entries;
             try {
                 entries = JSON.parse(body);
@@ -43,38 +41,25 @@ export function mount(fs, githubContents, mountDir, repo) {
             return entries.map(parseEntry);
         },
         read(remotePath) {
-            return call(githubContents, "read", remotePath, repo);
+            return call(request, "read", remotePath, app);
         },
     };
     fs.registerWebMount(mountDir.replace(/\/+$/, ""), "", provider);
 }
 
-// One transport call: hand `(method, {owner, repo, ref, path: remote})` to the
-// activity and return the string it produced (a JSON array's text for
-// "list", a raw file body for "read").
-function call(githubContents, method, remotePath, repo) {
-    const gitRef = pinnedRef(githubContents, repo);
-    const params = JSON.stringify({
-        owner: repo.owner,
-        repo: repo.repo,
-        ref: gitRef,
-        path: remotePath,
-    });
-    return githubContents(method, params);
+function call(request, method, remotePath, app) {
+    const commit = pinnedCommit(request, app);
+    return request(method, JSON.stringify({ name: app.name, commit, path: remotePath }));
 }
 
-// Resolve `repo.ref` to a commit SHA on first use, caching it onto
-// `repo.resolvedRef` so this mount stays frozen at that commit for the rest
-// of the session.
-function pinnedRef(githubContents, repo) {
-    if (repo.resolvedRef) return repo.resolvedRef;
-    const params = JSON.stringify({ owner: repo.owner, repo: repo.repo, ref: repo.ref });
-    const sha = githubContents("resolve-ref", params);
-    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
-        throw `could not resolve ${repo.owner}/${repo.repo}@${repo.ref} to a commit SHA`;
+function pinnedCommit(request, app) {
+    if (app.commit) return app.commit;
+    const commit = request("resolve", JSON.stringify({ name: app.name }));
+    if (typeof commit !== "string" || !/^[0-9a-f]{40}$/i.test(commit)) {
+        throw `could not resolve example ${app.name} to a commit`;
     }
-    repo.resolvedRef = sha;
-    return sha;
+    app.commit = commit;
+    return commit;
 }
 
 function parseEntry(entry) {

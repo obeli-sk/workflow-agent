@@ -100,24 +100,21 @@ export function renderProgramHelp(programs) {
 
 // `apps` is the operator-owned
 // APPS_JSON registry (see activity/config-discover.js) - each
-// `{name, owner, repo, ref, description}`. Empty when no apps are
-// configured, keeping the prompt lean (mirrors renderProgramHelp).
+// `{name, description}`. Empty when no apps are configured, keeping the
+// prompt lean (mirrors renderProgramHelp).
 export function renderAppHelp(apps) {
     if (!apps || apps.length === 0) return "";
     let text =
-        "\n# GitHub repos\n\n" +
-        "Read-only, mounted at /workspace/github/<name>; each repo's own README.md has the full story:\n\n";
+        "\n# Example repos\n\n" +
+        "Read-only text files of example Obelisk apps, mounted at /workspace/examples/<name>; each repo's own README.md has the full story:\n\n";
     for (const app of apps) {
-        const source = `${app.owner}/${app.repo}@${app.ref}`;
-        text += app.description
-            ? `- \`${app.name}\` (${source}) - ${app.description}\n`
-            : `- \`${app.name}\` (${source})\n`;
+        text += app.description ? `- \`${app.name}\` - ${app.description}\n` : `- \`${app.name}\`\n`;
     }
     text += "\n";
     return text;
 }
 
-// `promptTail` is everything after "# GitHub repos" (user input, subagents,
+// `promptTail` is everything after "# Example repos" (user input, subagents,
 // deployment authoring, and "# This session") from config-discover.js's
 // discover(), given this execution's identity.
 export function renderSystemPrompt(systemPrompt, programs, apps, mountOutput, promptTail) {
@@ -129,14 +126,13 @@ const MOUNT_HEADER =
 const MOUNT_FOOTER =
     "Avoid tree, find, and recursive grep (grep -r / fgrep -r) across these mounts; use targeted ls and cat.\n";
 
-// Each app shows `resolvedRef` (the commit its mount pinned to on first
-// `ls`/`cat`, set by obelisk-web.js's `mount`) once present, falling back to
-// the still-unresolved requested `ref` otherwise.
-export function renderMount(apps) {
+// Each app shows `commit` (the published commit its mount pinned to on
+// first `ls`/`cat`, set by obelisk-web.js's `mount`) once resolved.
+export function renderMount(apps, obeliskVersion) {
     let text = MOUNT_HEADER;
-    for (const { name, owner, repo, ref, resolvedRef } of apps) {
-        const gitRef = resolvedRef ?? ref;
-        text += `  /workspace/github/${name}          GitHub repo, read-only (${owner}/${repo}@${gitRef})\n`;
+    for (const { name, commit } of apps) {
+        const source = `obeli.sk/docs/${obeliskVersion}/${name}.tar.gz${commit ? `, commit ${commit}` : ""}`;
+        text += `  /workspace/examples/${name}          example repo, read-only (${source})\n`;
     }
     text += MOUNT_FOOTER;
     return text;

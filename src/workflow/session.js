@@ -68,9 +68,9 @@ import {
     userText,
 } from "./session-logic.js";
 
-// obelisk-agent:mounts/apps.request backs every /workspace/github/<name> mount
-// and `obelisk generate new`; a failure surfaces as a plain message.
-function githubContents(method, paramsJson) {
+// obelisk-agent:mounts/apps.request backs every /workspace/examples/<name>
+// mount; a failure surfaces as a plain message.
+function exampleMounts(method, paramsJson) {
     try {
         return appsRequest(method, paramsJson);
     } catch (error) {
@@ -265,10 +265,10 @@ function loadSessionConfig(executionId, llm, name) {
     return {
         maxSteps: config.max_steps,
         programs: config.programs ?? [],
-        // Each app's `ref` (usually a branch) is resolved to a commit SHA
-        // lazily, by obeliskWeb.mount, on the app's first `ls`/`cat` (see
-        // mountPacks) - not here, so a session that never touches a mount
-        // never pays for the resolve-ref round trip.
+        // Each app's published commit is resolved lazily, by
+        // obeliskWeb.mount, on the app's first `ls`/`cat` (see mountPacks) -
+        // not here, so a session that never touches a mount never pays for
+        // the round trip.
         apps: config.apps ?? [],
         obeliskVersion: config.obelisk_version,
         promptTail: config.prompt_tail,
@@ -293,12 +293,12 @@ function registerPrograms(bash, config, ownSession, notifications) {
     }
 
     bash.registerCommand("mount", (_interp, _args, _stdin) => ({
-        stdout: renderMount(config.apps), stderr: "", exitCode: 0,
+        stdout: renderMount(config.apps, config.obeliskVersion), stderr: "", exitCode: 0,
     }));
 }
 
-// Registers each APPS_JSON-configured read-only repo reference tree as a lazy
-// VFS mount. None of this makes a host call by itself -
+// Registers each APPS_JSON-configured example repo as a lazy read-only VFS
+// mount. None of this makes a host call by itself -
 // a bash-only session that never references a mounted path never touches the
 // network - so it is safe to run unconditionally, once, right after the
 // input offer opens.
@@ -306,10 +306,10 @@ function mountPacks(bash, config) {
     const fs = bash.fs();
     for (const app of config.apps) {
         // Pass the live app object (not a copy) so `obelisk-web.js` writing
-        // `resolvedRef` onto it, once the mount is first used, is visible to
+        // `commit` onto it, once the mount is first used, is visible to
         // the `mount` command, which shares this
         // same `config.apps` array.
-        obeliskWeb.mount(fs, githubContents, `/workspace/github/${app.name}`, app);
+        obeliskWeb.mount(fs, exampleMounts, `/workspace/examples/${app.name}`, app);
     }
 }
 
@@ -539,14 +539,11 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
     const maxSteps = config.maxSteps;
     // Always registered, independent of operator config.
     bash.registerCommand("ask-user", (_interp, args) => askUserCommand(args.slice(1), notifications));
-    bash.registerCommand("obelisk", obeliskPack.commandHandler({
-        obeliskVersion: config.obeliskVersion,
-        githubContents,
-    }, createCloud(cloudTools, obelisk)));
+    bash.registerCommand("obelisk", obeliskPack.commandHandler(createCloud(cloudTools, obelisk)));
     const ownSession = new chat.ChatSelf(executionId, llm.model, llm.effort, initialName, llm.api);
     registerPrograms(bash, config, ownSession, notifications);
 
-    const startupMount = renderMount(config.apps);
+    const startupMount = renderMount(config.apps, config.obeliskVersion);
     const system = renderSystemPrompt(systemPrompt, config.programs, config.apps, startupMount, config.promptTail);
 
     let pendingShell = openingShellScript(prompt);

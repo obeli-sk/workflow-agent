@@ -3,18 +3,17 @@
 //     -> result<record {
 //     max-steps: u32,
 //     programs: list<record { name: string, ffqn: string, description: string }>,
-//     apps: list<record { name: string, owner: string, repo: string, ref: string, description: string }>,
+//     apps: list<record { name: string, description: string }>,
 //     obelisk-version: string,
 //     prompt-tail: string
 //   }, string>
 //
-// prompt-tail is the whole system prompt after "# GitHub repos": user-input
+// prompt-tail is the whole system prompt after "# Example repos": user-input
 // guidance, subagent delegation, deployment authoring, and the per-session
 // "# This session" text - not operator config.
 
 const DEFAULT_MAX_STEPS = 10;
-const DEFAULT_APP_OWNER = "obeli-sk";
-const DEFAULT_APP_REF = "main";
+const APP_NAME = /^[a-z0-9][a-z0-9._-]*$/;
 
 const USER_INPUT_SECTION =
     "# User input\n\n" +
@@ -46,12 +45,12 @@ const packSystemPrompt = (obeliskVersion) =>
     "- Add a component by writing its source plus an `[[activity_js]]`/`[[workflow_js]]` table (name, location, params, return_type); add a bundled JavaScript file by writing it and importing it from the component.\n" +
     "- Run `obelisk generate deployment` for a fully-commented starter deployment.toml, or `obelisk generate new` to list the starter app templates.\n" +
     "- Follow the rendered llms.txt authoring guidance in the system prompt and fetch relevant linked pages before writing components; never guess API signatures.\n" +
-    "- Read-only reference repos for authoring are mounted at /workspace/github/<name> (see \"GitHub repos\" above).\n" +
+    "- Read-only example repos for authoring are mounted at /workspace/examples/<name> (see \"Example repos\" above).\n" +
     "\n" +
     "# Mounts and network access\n\n" +
     "Run `mount` to see every mounted repo and its network-backed mount point.\n\n" +
-    "- `/workspace/github/*` are lazy: a directory lists and a file's bytes fetch over the network on first access.\n" +
-    "- Each `/workspace/github/<name>` tree costs one request per directory listed - avoid `tree`, `find`, or a recursive grep across them, and use targeted `ls`/`cat` or read a known path directly instead. Each step may fetch at most 50 uncached files and 200 directories from them.\n" +
+    "- `/workspace/examples/*` are lazy: a directory lists and a file's bytes fetch over the network on first access. They hold the repos' text files only.\n" +
+    "- Each `/workspace/examples/<name>` tree costs one request per directory listed - avoid `tree`, `find`, or a recursive grep across them, and use targeted `ls`/`cat` or read a known path directly instead. Each step may fetch at most 50 uncached files and 200 directories from them.\n" +
     "- The shell's HTTP access goes through an operator allowlist: `curl` (GET only) works only for explicitly granted hosts; anything else is a policy-denied result, not a bug.\n" +
     "- Each webhook names its server with `http_server`: `internal` for pages only you should reach (the platform handles sign-in), `external` for public sites and callbacks, which must do their own authentication and need `public_http_servers = [\"external\"]` in app.toml.\n" +
     "- Find an app's webhook URLs with `obelisk cloud app status --app NAME` and smoke-test its routes with `curl`. Verify executions through the app's API (`obelisk cloud app execution list --app NAME`, `execution logs ID`).\n";
@@ -179,20 +178,14 @@ function parseProgram(entry, index, envName) {
     return { name, ffqn, description };
 }
 
-// An APPS_JSON entry: a lazily-mounted GitHub repo tree, browsed at
-// /workspace/github/<name> through the single obelisk-agent:mounts/apps.request
-// activity (activity/github-contents.js). `owner`/`ref` default to the
-// obeli-sk org's `main` branch so a typical entry is just `{name, repo}`.
+// An APPS_JSON entry: an example repo the website publishes as
+// ${EXAMPLES_URL}/<name>.tar.gz, browsed at /workspace/examples/<name> through
+// the single obelisk-agent:mounts/apps.request activity
+// (activity/example-mounts.js).
 function parseApp(entry, index, envName) {
     const name = entry?.name;
-    const repo = entry?.repo;
-    const owner = entry?.owner ?? DEFAULT_APP_OWNER;
-    const ref = entry?.ref ?? DEFAULT_APP_REF;
     const description = entry?.description ?? "";
-    if (typeof name !== "string" || !name) throw `${envName}[${index}] has no name`;
-    if (typeof repo !== "string" || !repo) throw `${envName}[${index}] has no repo`;
-    if (typeof owner !== "string" || !owner) throw `${envName}[${index}] owner must be a string`;
-    if (typeof ref !== "string" || !ref) throw `${envName}[${index}] ref must be a string`;
+    if (typeof name !== "string" || !APP_NAME.test(name)) throw `${envName}[${index}] needs a name matching ${APP_NAME}`;
     if (typeof description !== "string") throw `${envName}[${index}] description must be a string`;
-    return { name, owner, repo, ref, description };
+    return { name, description };
 }

@@ -8,6 +8,7 @@ import { sha256Hex } from "../../../../../src/vendor/just-bash/src/commands/hash
 import { utf8Encode } from "../../../../../src/vendor/just-bash/src/utf8.js";
 import { executeObelisk, commandHandler, manifestWithDigests, manifestWithGeneratedFiles } from "../../../../../src/vendor/just-bash/src/obelisk-pack.js";
 import { appConfig } from "../../../../../src/packs/obelisk-control/cloud/policy.js";
+import { TEMPLATES } from "../../../../../src/vendor/obelisk-templates.js";
 
 function sha256(text) {
     return `sha256:${sha256Hex(utf8Encode(text))}`;
@@ -129,7 +130,7 @@ function seq(...responses) {
 }
 
 function run(i, args, cloud, stdin = "") {
-    return executeObelisk(i, typeof args === "string" ? words(args) : args, stdin, null, cloud);
+    return executeObelisk(i, typeof args === "string" ? words(args) : args, stdin, cloud);
 }
 
 // `obelisk cloud app SUBCOMMAND --app demo ...`
@@ -202,7 +203,7 @@ test("--json is global and active prints the ID as a value", () => {
 
 test("commandHandler strips the command name and runs inside the shell", () => {
     const bash = new Bash({ cwd: "/workspace" });
-    bash.registerCommand("obelisk", commandHandler(null, fakeCloud({ "GET /v1/info": serverInfo({ deployment_id: "Dep_1" }) })));
+    bash.registerCommand("obelisk", commandHandler(fakeCloud({ "GET /v1/info": serverInfo({ deployment_id: "Dep_1" }) })));
     const out = bash.exec("obelisk cloud app deployment active --app demo | tr D d");
     assert.equal(out.exitCode, 0, out.stderr);
     assert.equal(out.stdout, "dep_1\n");
@@ -1170,88 +1171,46 @@ test("generate deployment prints the embedded template", () => {
     assert.ok(out.stdout.endsWith("\n"));
 });
 
-// A fake `obelisk-agent:mounts/apps.request` serving a two-level template tree at `ref`.
-function templateSource(obeliskVersion = "v0.42.0", ref = obeliskVersion) {
-    const bodies = {
-        "examples/templates": JSON.stringify([
-            { name: "minimal", type: "dir" },
-            { name: "url-health-dashboard", type: "dir" },
-        ]),
-        "examples/templates/minimal": JSON.stringify([
-            { name: "app.toml", type: "file" },
-            { name: "README.md", type: "file" },
-            { name: "workflow", type: "dir" },
-        ]),
-        "examples/templates/minimal/workflow": JSON.stringify([{ name: "run.js", type: "file" }]),
-        "examples/templates/minimal/app.toml": 'app_name = "__APP_NAME__"\n',
-        "examples/templates/minimal/workflow/run.js": "42\n",
-    };
-    const calls = [];
-    const githubContents = (method, paramsJson) => {
-        calls.push([method, paramsJson]);
-        const params = JSON.parse(paramsJson);
-        const body = params.ref === ref ? bodies[params.path] : undefined;
-        if (body === undefined) throw `404 Not Found: ${params.path}`;
-        return body;
-    };
-    return { calls, generate: { obeliskVersion, githubContents } };
+function generate(i, args) {
+    return executeObelisk(i, typeof args === "string" ? words(args) : args, "", null);
 }
 
-function generate(i, args, source = templateSource()) {
-    return executeObelisk(i, typeof args === "string" ? words(args) : args, "", source.generate, null);
-}
-
-test("generate new fetches the chosen template at OBELISK_VERSION", () => {
+test("generate new writes the chosen vendored template", () => {
     const i = interp("/workspace/My Cool_App");
-    const source = templateSource();
-    let out = generate(i, "generate new --template minimal", source);
+    let out = generate(i, "generate new --template minimal");
     assert.equal(out.exitCode, 0, out.stderr);
-    assert.equal(
-        out.stdout,
-        'Generated "/workspace/My Cool_App/app.toml"\nGenerated "/workspace/My Cool_App/workflow/run.js"\nGenerated "/workspace/My Cool_App/README.md"\n',
-    );
+    const expected = TEMPLATES.minimal.map(([path]) => path).concat("README.md");
+    assert.equal(out.stdout, expected.map((path) => `Generated "/workspace/My Cool_App/${path}"\n`).join(""));
     const generated = /using generated app name `([a-z]+-[a-z]+)`\n$/.exec(out.stderr)[1];
     assert.match(i.vfs.readFile("/workspace/My Cool_App/README.md"), new RegExp(`^# ${generated}\n[^]*obelisk cloud app push\n`));
-    assert.equal(i.vfs.readFile("/workspace/My Cool_App/app.toml"), `app_name = "${generated}"\n`);
-    assert.equal(i.vfs.readFile("/workspace/My Cool_App/workflow/run.js"), "42\n");
-    assert.deepEqual(source.calls[3], [
-        "read",
-        '{"owner":"obeli-sk","repo":"obelisk","ref":"v0.42.0","path":"examples/templates/minimal/workflow/run.js"}',
-    ]);
+    assert.match(i.vfs.readFile("/workspace/My Cool_App/app.toml"), new RegExp(`^app_name = "${generated}"\n`));
+    const [workflowPath, workflow] = TEMPLATES.minimal.find(([path]) => path.startsWith("src/workflow/"));
+    assert.equal(i.vfs.readFile(`/workspace/My Cool_App/${workflowPath}`), workflow);
 
     // A second run must not overwrite anything.
     out = generate(i, "generate new --template minimal");
     assert.equal(out.exitCode, 1);
     assert.match(out.stderr, /already exists/);
 
-    out = generate(i, "generate new --template minimal chosen-app");
+    out = generate(i, "generate new --template url-health-dashboard chosen-app");
     assert.equal(out.exitCode, 0, out.stderr);
-    assert.equal(i.vfs.isFile("/workspace/My Cool_App/chosen-app/workflow/run.js"), true);
+    assert.match(i.vfs.readFile("/workspace/My Cool_App/chosen-app/app.toml"), /^app_name = "chosen-app"\n/);
 
     out = generate(i, ["generate", "new", "--template", "minimal", "Bad Name"]);
     assert.equal(out.exitCode, 0, out.stderr);
     assert.match(out.stderr, /invalid app name `Bad Name`.*using generated app name/);
-    assert.match(i.vfs.readFile("/workspace/My Cool_App/Bad Name/app.toml"), /^app_name = "[a-z]+-[a-z]+"\n$/);
+    assert.match(i.vfs.readFile("/workspace/My Cool_App/Bad Name/app.toml"), /^app_name = "[a-z]+-[a-z]+"\n/);
 });
 
-test("generate new requires --template and lists the available ones", () => {
+test("generate new requires a known --template and lists the available ones", () => {
     const out = generate(interp("/workspace/app"), "generate new");
     assert.equal(out.exitCode, 1);
-    assert.match(out.stderr, /--template is required; templates at obeli-sk\/obelisk@v0\.42\.0: minimal, url-health-dashboard/);
+    assert.match(out.stderr, /--template is required; templates: minimal, url-health-dashboard\n/);
     const help = generate(interp("/workspace/app"), "generate new -h");
     assert.match(help.stdout, /--template <TEMPLATE>  \[possible values: minimal, url-health-dashboard\]\n/);
-});
-
-test("generate new falls back to main when OBELISK_VERSION has no such template", () => {
-    for (const version of ["v0.43.0-rc.6", "latest"]) {
-        const i = interp("/workspace/app");
-        const out = generate(i, "generate new --template minimal", templateSource(version, "main"));
-        assert.equal(out.exitCode, 0, out.stderr);
-        assert.equal(i.vfs.readFile("/workspace/app/workflow/run.js"), "42\n");
-    }
-    const out = generate(interp("/workspace/app"), "generate new --template bogus");
-    assert.equal(out.exitCode, 1);
-    assert.match(out.stderr, /@v0\.42\.0:examples\/templates\/bogus: 404 Not Found.*@main:examples\/templates\/bogus: 404/);
+    const bogus = generate(interp("/workspace/app"), "generate new --template bogus");
+    assert.equal(bogus.exitCode, 2);
+    assert.match(bogus.stderr, /invalid value 'bogus' for '--template <TEMPLATE>'/);
 });
 
 test("generate requires a known subcommand", () => {

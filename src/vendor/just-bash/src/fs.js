@@ -47,8 +47,8 @@ export const MAX_LAZY_FETCH_BYTES = 1024 * 1024;
 // True if `digest` is namespaced in our own CAS scheme (`sha256:...`). A
 // `lazyFileRef().digest` is only trustworthy as a `content_digest` when this
 // holds: deployment mounts are always CAS-addressed this
-// way, but a git/web mount's digest is the remote's own foreign hash (e.g. a
-// GitHub blob's 40-hex git SHA-1, no `sha256:` prefix at all) and must not be
+// way, but a web mount's digest is the remote's own foreign identifier (e.g.
+// an example repo's `<commit>:<path>`, no `sha256:` prefix at all) and must not be
 // reused as one. Deliberately a prefix check, not a strict-shape one: plenty
 // of tests use short placeholder digests like `sha256:1`, and a malformed
 // real one is still caught later by the server's own verify step.
