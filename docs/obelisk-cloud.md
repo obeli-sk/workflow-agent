@@ -11,7 +11,9 @@ and logs of a hosted app.
   It defaults to `https://cloud.obeli.sk/api`. Set it to the API URL from
   `obelisk cloud auth status --json` for a custom cloud.
 - `WORKFLOW_AGENT_CLOUD_TOKEN` (optional secret) is the account token. When it is
-  unset, `obelisk cloud` is left out of the system prompt.
+  unset, `obelisk cloud` is left out of the system prompt. The README creates it
+  with `--access write --allow create-apps`: the agent stages and the user
+  applies. `push`, `apply`, `enable` and `disable` need a full-access token.
 - `OBELISK_CLOUD_APPS_DOMAIN` (optional public env) is the hosted apps' domain,
   the same variable the real CLI reads. It defaults to
   `obelisk.works`. The app policy and both deployment manifests derive the

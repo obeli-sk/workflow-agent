@@ -38,15 +38,23 @@ including future pushes from a new shell.
 ### 2. Create a cloud token and push the app
 
 Create a dedicated account-wide token so Workflow Agent can manage cloud apps.
-It inherits the expiry of your saved default cloud login. Pass the token to the
-app as a secret. The Obelisk CLI uses your saved account to authenticate the push.
+It has write access: the agent can create apps, stage drafts, upload deployments
+and run executions, but cannot apply, enable, disable or delete apps, stage
+secrets, or manage tokens. You apply what it stages. The token inherits the
+expiry of your saved default cloud login. Pass the token to the app as a secret.
+The Obelisk CLI uses your saved account to authenticate the push.
 
 ```sh
 CLOUD_ACCOUNT=$(obelisk cloud auth status --json | jq -ec '.accounts[] | select(.default)')
 TOKEN_DIR=$(mktemp -d)
 TOKEN_FILE="$TOKEN_DIR/token"
-obelisk cloud token new --name "$OBELISK_APP_NAME" --output "$TOKEN_FILE"
+obelisk cloud token new --name "$OBELISK_APP_NAME" --output "$TOKEN_FILE" \
+  --access write --allow create-apps
 ```
+
+To let the agent push and apply on its own, create the token with
+`--access full` instead. Add `--allow create-apps,delete-apps` if it should
+also delete apps.
 
 On public Obelisk Cloud, the TOML configs supply the default API URL
 (`https://cloud.obeli.sk/api`) and apps domain (`obelisk.works`). Push with
@@ -82,6 +90,9 @@ rm "$TOKEN_FILE" && rmdir "$TOKEN_DIR"
 For later updates, run `obelisk cloud app push` to reuse the saved app settings.
 If your deployment used the old `OBELISK_CLOUD_API_TOKEN` app secret, create a
 token with a fresh name and pass it as `WORKFLOW_AGENT_CLOUD_TOKEN` on the next push.
+To change the agent's access later, do the same with the new `--access`, then
+revoke the old token with `obelisk cloud token revoke ID`. No code change is
+needed: the agent falls back to staging when an operation needs full access.
 
 ### 3. Open the agent
 
@@ -168,9 +179,13 @@ The agent is then told about your apps and can run, for example:
 
 ```sh
 obelisk cloud app list
-obelisk cloud app push                      # create or update the app from ./app.toml and deploy
+obelisk cloud app stage                     # create or update the app from ./app.toml, stage deployment.toml
 obelisk cloud app execution list --app NAME
 ```
+
+With a write-access token the agent stages changes and asks you to apply them
+with `obelisk cloud app apply --app NAME` or from the dashboard. A full-access
+token also lets it run `obelisk cloud app push` and `apply` itself.
 
 The default cloud API is `https://cloud.obeli.sk/api`. For a custom cloud,
 pass `OBELISK_CLOUD_API_URL` and `OBELISK_CLOUD_APPS_DOMAIN` to `just serve`.
