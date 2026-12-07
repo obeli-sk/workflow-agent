@@ -17,11 +17,23 @@ Install the Obelisk CLI and `jq`.
 ```sh
 git clone https://github.com/obeli-sk/workflow-agent.git
 cd workflow-agent
-APP_NAME=$(obelisk generate app-name --update-app-config)
 ```
 
-`obelisk generate app-name --update-app-config` writes a unique name to
-`app.toml`. Run it once for each new app.
+Pick a unique app name once for each new app. Either write it to `app.toml`:
+
+```sh
+OBELISK_APP_NAME=$(obelisk generate app-name --update-app-config)
+```
+
+or leave `app.toml` unchanged and export the name instead:
+
+```sh
+export OBELISK_APP_NAME=$(obelisk generate app-name)
+```
+
+An exported `OBELISK_APP_NAME` takes precedence over `app_name` in `app.toml`.
+Keep it exported, or pass `--app NAME`, for every later `obelisk cloud` command,
+including future pushes from a new shell.
 
 ### 2. Create a cloud token and push the app
 
@@ -33,7 +45,7 @@ app as a secret. The Obelisk CLI uses your saved account to authenticate the pus
 CLOUD_ACCOUNT=$(obelisk cloud auth status --json | jq -ec '.accounts[] | select(.default)')
 TOKEN_DIR=$(mktemp -d)
 TOKEN_FILE="$TOKEN_DIR/token"
-obelisk cloud token new --name "$APP_NAME" --output "$TOKEN_FILE"
+obelisk cloud token new --name "$OBELISK_APP_NAME" --output "$TOKEN_FILE"
 ```
 
 On public Obelisk Cloud, the TOML configs supply the default API URL
