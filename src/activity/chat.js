@@ -4,7 +4,8 @@
 //
 // Discover, inspect, message, and create peer workflow-agent sessions on this
 // Obelisk instance (OBELISK_API_URL, the agent's own instance, never the
-// target). Errors are returned as nonzero exits rather than thrown, so the
+// target). Transcripts come from the session database (DATABASE_URL),
+// liveness from the executions' statuses. Errors are returned as nonzero exits rather than thrown, so the
 // command is deterministic under replay and never retried into double-sends.
 //
 // `current`, `rename`, and (by default) `create` are intercepted by the session
@@ -13,6 +14,7 @@
 // documents them in the help output and implements the --top-level create
 // fallback.
 
+import { query } from "../shared/hrana.js";
 import { APIS, loadModelCatalog } from "../shared/model-catalog.js";
 import {
     SESSION_STATE_LABELS,
@@ -21,22 +23,16 @@ import {
     projectSessionState,
     scanMarkers,
     sessionEventEndsTurn,
-    sessionEventList,
-    sessionEventValue,
 } from "../shared/session-state.js";
 
 const RUN_FFQN = "obelisk-agent:workflow/workflow.run-cancellable";
 const DEFAULT_LIST_LIMIT = 20;
 const MAX_LIST_LIMIT = 200;
-const RESPONSE_PAGE = 200;
-const MAX_RESPONSE_PAGES = 10;
 const LATEST_WINDOW = 100;
 const SEND_ATTEMPTS = 4;
 const SEND_RETRY_MS = 500;
 const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const BLOCK_CHAR_LIMIT = 4000;
-const SESSION_EVENTS_JOIN_SET = "n:session-events";
-const SESSION_NAME_JOIN_SET = "n:session-name";
 
 // Distinguishes caller mistakes (exit 2, like curl's argument errors) from
 // runtime failures (exit 1).
@@ -96,14 +92,13 @@ async function cmdList(args) {
         throw new UsageError("--limit and --all are mutually exclusive");
     }
     const length = parsed.all ? MAX_LIST_LIMIT : parsed.limit ?? DEFAULT_LIST_LIMIT;
-    const executions = await apiJson(
-        "GET",
-        `/v1/executions?ffqn_prefix=${encodeURIComponent(RUN_FFQN)}&show_derived=true&length=${length}`,
-    );
-    // The activity runtime services outbound requests one at a time; every
-    // fetch in this program is awaited sequentially.
-    const rows = [];
-    for (const exec of executions) rows.push(await describeRun(exec));
+    const sessions = await listSessions(length);
+    const statuses = new Map();
+    if (sessions.length) {
+        const items = await apiJson("POST", "/v1/executions/status/batch", { execution_ids: sessions.map((s) => s.id) });
+        for (const item of items) statuses.set(item.execution_id, item);
+    }
+    const rows = sessions.map((session) => describeRun(session, statuses.get(session.id)));
     if (parsed.json) return ok(JSON.stringify(rows, null, 2) + "\n");
     const lines = rows.map((r) => [
         r.id,
@@ -204,7 +199,7 @@ function lastAskUserQuestion(events) {
 }
 
 async function cmdReadBody(id, tail, turn, json, system) {
-    const walked = await walkResponses(id);
+    const walked = await walkSession(id);
     const status = await fetchStatus(id);
     let events = walked.events;
     if (Number.isInteger(turn)) {
@@ -218,10 +213,11 @@ async function cmdReadBody(id, tail, turn, json, system) {
         }
     }
     const started = walked.sessionStarted ?? {};
+    const pendingStatus = sessionStatus(status, walked.exists);
     if (json) {
         const projection = {
             id,
-            status: status?.pending_state?.status ?? "unknown",
+            status: pendingStatus,
             working: walked.working === true,
             backend: started.backend ?? null,
             effort: started.effort ?? null,
@@ -235,7 +231,7 @@ async function cmdReadBody(id, tail, turn, json, system) {
     }
     const head = [
         `run ${id}`,
-        `state ${status?.pending_state?.status ?? "unknown"}`
+        `state ${pendingStatus}`
             + `, working ${walked.working ? "yes" : "no"}`
             + (started.backend ? `, backend ${started.backend}` : "")
             + (started.effort ? `, effort ${started.effort}` : "")
@@ -258,11 +254,11 @@ function cmdState(args) {
 // events-and-status walk plus the centralized state projection
 // (shared/session-state.js) both build on.
 async function computeProjection(id) {
-    const walked = await walkResponses(id);
+    const walked = await walkSession(id);
     const status = await fetchStatus(id);
     const resultKind = status?.pending_state?.result_kind ?? null;
     const projected = projectSessionState({
-        status: status?.pending_state?.status ?? "unknown",
+        status: sessionStatus(status, walked.exists),
         resultKind,
         joinName: joinName(status?.pending_state?.join_set_id),
         working: walked.working === true,
@@ -275,7 +271,7 @@ async function cmdStateBody(id, json) {
     const { walked, status, resultKind, projected } = await computeProjection(id);
     const started = walked.sessionStarted ?? {};
     const replyTurn = lastReplyTurn(walked.events);
-    const pendingStatus = status?.pending_state?.status ?? "unknown";
+    const pendingStatus = sessionStatus(status, walked.exists);
     const lastError = newestAgentError(walked.events);
     const state = {
         id,
@@ -373,105 +369,105 @@ async function cmdCreate(stdin, args) {
 
 // ----- session projection -----------------------------------------------------
 
-async function describeRun(exec) {
-    const id = exec.execution_id;
-    const status = exec.pending_state?.status ?? "unknown";
-    const join = joinName(exec.pending_state?.join_set_id);
-    let working = false;
-    let prompt_preview = "";
-    try {
-        const latest = await latestResponses(id);
-        const created = await createdParams(id);
-        // Forward walk over the oldest-first page: the newest agent_status wins.
-        working = projectLatestWindow(latest.responses ?? []).working === true;
-        const prompt = created?.prompt ?? "";
-        prompt_preview = prompt.length > 120 ? prompt.substring(0, 120) + "..." : prompt;
-    } catch (_) {
-        // A run whose children were reaped still lists, minus extras.
-    }
-    // Listing stays best-effort per row, like the extras above.
-    const name = await latestSessionName(id).catch(() => null);
+// One `chat list` row from a session row and its execution's status; a
+// session whose execution retention removed lists as archived.
+function describeRun(session, execStatus) {
+    const status = sessionStatus(execStatus, true);
+    const join = joinName(execStatus?.pending_state?.join_set_id);
+    const prompt = session.prompt ?? "";
+    const prompt_preview = prompt.length > 120 ? prompt.substring(0, 120) + "..." : prompt;
     // The user join set races input against completion, so being parked there
     // does not distinguish waiting from thinking; agent_status does.
-    const effectiveWorking = status === "blocked_by_join_set" && join === "user" && working;
-    return { id, created_at: exec.created_at ?? "", status, join_name: join, working: effectiveWorking, name, prompt_preview };
+    const working = status === "blocked_by_join_set" && join === "user" && session.working;
+    return { id: session.id, created_at: session.created_at, status, join_name: join, working, name: session.name, prompt_preview };
 }
 
-// Walks the whole session-events stream forward, bounded by MAX_RESPONSE_PAGES;
-// projects it like webhook/lib/responses.js.
-async function walkResponses(executionId) {
+// The execution's pending status; "archived" when only the session row is
+// left, "unknown" when neither exists.
+function sessionStatus(execStatus, sessionExists) {
+    if (execStatus) return execStatus.pending_state?.status ?? "unknown";
+    return sessionExists ? "archived" : "unknown";
+}
+
+// The newest sessions with name, initial prompt and working flag, the flag
+// from the latest window of each session's events.
+async function listSessions(limit) {
+    const rows = await sql(
+        `WITH recent AS (SELECT id, name, created_at FROM sessions ORDER BY created_at DESC, id DESC LIMIT :limit)
+        SELECT recent.id, recent.name, recent.created_at,
+            (SELECT payload FROM events WHERE session_id = recent.id AND kind = 'session_started' ORDER BY seq LIMIT 1) AS started,
+            latest.payload
+        FROM recent
+        LEFT JOIN (
+            SELECT e.session_id, e.seq, e.payload,
+                row_number() OVER (PARTITION BY e.session_id ORDER BY e.seq DESC) AS n
+            FROM events e JOIN recent r ON e.session_id = r.id
+        ) latest ON latest.session_id = recent.id AND latest.n <= :window
+        ORDER BY recent.created_at DESC, recent.id DESC, latest.seq`,
+        { limit, window: LATEST_WINDOW },
+    );
+    const sessions = new Map();
+    for (const row of rows) {
+        if (!sessions.has(row.id)) {
+            const started = row.started === null ? null : JSON.parse(row.started).session_started;
+            sessions.set(row.id, {
+                id: row.id,
+                name: row.name ?? null,
+                created_at: row.created_at,
+                prompt: strOr(started?.prompt),
+                events: [],
+            });
+        }
+        if (row.payload !== null) sessions.get(row.id).events.push(JSON.parse(row.payload));
+    }
+    return [...sessions.values()].map(({ events, ...session }) => ({
+        ...session,
+        working: projectLatestWindow(events).working === true,
+    }));
+}
+
+// Folds the whole session into the projection `read` and `state` use; like
+// webhook/lib/transcript.js. `exists` is false when the session has no row.
+async function walkSession(executionId) {
+    const rows = await sql(
+        `SELECT s.name, e.payload, e.created_at FROM sessions s
+        LEFT JOIN events e ON e.session_id = s.id
+        WHERE s.id = :id ORDER BY e.seq`,
+        { id: executionId },
+    );
     const events = [];
     const markers = emptyMarkers();
     let sessionStarted;
     let inputOffer;
     let working = false;
-    let name = null;
-    let cursor = 0;
-    let including = true;
-    for (let page = 0; page < MAX_RESPONSE_PAGES; page++) {
-        const payload = await apiJson(
-            "GET",
-            `/v1/executions/${encodeURIComponent(executionId)}/responses`
-            + `?join_set=${encodeURIComponent(SESSION_EVENTS_JOIN_SET)}&cursor=${cursor}&including_cursor=${including}`
-            + `&length=${RESPONSE_PAGE}`,
-        );
-        for (const r of payload.responses ?? []) {
-            // record-output now batches several events into one response
-            // (older rows still hold a lone event; sessionEventList
-            // normalizes both to a list). Each element is applied in order,
-            // same as separate rows.
-            for (const value of sessionEventList(r)) {
-                scanMarkers(markers, value);
-                if (sessionEventEndsTurn(value)) inputOffer = null;
-                if (value.session_started) sessionStarted = projectSessionStarted(value.session_started);
-                else if (value.input_offered) {
-                    inputOffer = {
-                        id: strOr(value.input_offered.execution_id),
-                        turn_index: intOrNull(value.input_offered.turn_index),
-                    };
-                } else if (value.agent_status) working = value.agent_status.working === true;
-                else if (value.session_renamed) name = strOr(value.session_renamed.name);
-                const event = projectEvent(value, createdAtOf(r));
-                if (event) events.push(event);
-            }
-        }
-        const next = payload.scan_cursor;
-        if (typeof next !== "number" || next <= cursor) break;
-        cursor = next;
-        including = false;
-        if (typeof payload.max_cursor === "number" && cursor >= payload.max_cursor) break;
+    for (const row of rows) {
+        if (row.payload === null) continue;
+        const value = JSON.parse(row.payload);
+        scanMarkers(markers, value);
+        if (sessionEventEndsTurn(value)) inputOffer = null;
+        if (value.session_started) sessionStarted = projectSessionStarted(value.session_started);
+        else if (value.input_offered) {
+            inputOffer = {
+                id: strOr(value.input_offered.execution_id),
+                turn_index: intOrNull(value.input_offered.turn_index),
+            };
+        } else if (value.agent_status) working = value.agent_status.working === true;
+        const event = projectEvent(value, row.created_at ?? "");
+        if (event) events.push(event);
     }
-    // Renames publish on their own join set now; the in-stream variant only
-    // exists on pre-protocol-7 sessions.
-    name = (await latestSessionName(executionId)) ?? name;
-    return { events, sessionStarted, inputOffer, working, name, markers };
+    const name = rows[0]?.name ?? null;
+    return { exists: rows.length > 0, events, sessionStarted, inputOffer, working, name, markers };
 }
 
-// The current slug straight off the dedicated rename join set; renames are
-// rare, so the newest-entry read covers it with one response (the length-1
-// window is the newest entry; pages arrive oldest-first).
-// A failed read throws: reporting such a session as unnamed would be a wrong answer.
-async function latestSessionName(executionId) {
-    const payload = await apiJson(
-        "GET",
-        `/v1/executions/${encodeURIComponent(executionId)}/responses`
-        + `?join_set=${encodeURIComponent(SESSION_NAME_JOIN_SET)}&direction=older&length=1`,
+// The newest LATEST_WINDOW events of a session, oldest first.
+async function latestEvents(executionId) {
+    const rows = await sql(
+        `SELECT payload FROM (
+            SELECT seq, payload FROM events WHERE session_id = :id ORDER BY seq DESC LIMIT :window
+        ) ORDER BY seq`,
+        { id: executionId, window: LATEST_WINDOW },
     );
-    const value = sessionEventValue(payload.responses?.[0]);
-    if (typeof value?.name === "string") return value.name;
-    if (typeof value?.session_renamed?.name === "string") {
-        return value.session_renamed.name;
-    }
-    return null;
-}
-
-// Newest single window over the tail of the stream; delivered oldest-first.
-async function latestResponses(executionId) {
-    return apiJson(
-        "GET",
-        `/v1/executions/${encodeURIComponent(executionId)}/responses`
-        + `?join_set=${encodeURIComponent(SESSION_EVENTS_JOIN_SET)}&direction=older&length=${LATEST_WINDOW}`,
-    );
+    return rows.map((row) => JSON.parse(row.payload));
 }
 
 // `chat interrupt ID`: stop whatever script ID is running right now by
@@ -484,13 +480,8 @@ async function cmdInterrupt(args) {
     const id = parsed.positional[0];
     let offerId = null;
     try {
-        const payload = await latestResponses(id);
-        // The listing is oldest-first; liveness scans newest-first. Flatten
-        // each response's batched event list before reversing, so a row's
-        // internal event order stays intact relative to older/newer rows.
-        offerId = pickLiveInterruptOffer(
-            (payload.responses ?? []).flatMap(sessionEventList).reverse(),
-        );
+        // The window is oldest-first; liveness scans newest-first.
+        offerId = pickLiveInterruptOffer((await latestEvents(id)).reverse());
     } catch (_) { offerId = null; }
     if (!offerId) {
         return fail(1, `chat: no running script found in ${id}; `
@@ -518,8 +509,7 @@ function pickLiveInterruptOffer(valuesNewestFirst) {
 
 async function findOpenOffer(runId) {
     try {
-        const payload = await latestResponses(runId);
-        const offer = projectLatestWindow(payload.responses ?? []).offerId;
+        const offer = projectLatestWindow(await latestEvents(runId)).offerId;
         if (!offer || !offer.startsWith(runId + ".")) return null;
         return offer;
     } catch (_) {
@@ -546,41 +536,13 @@ async function putStub(offerId, result) {
     return `HTTP ${resp.status}: ${truncate(text, 300)}`;
 }
 
+// The execution's status, or null when it does not exist.
 async function fetchStatus(executionId) {
-    try {
-        return await apiJson(
-            "GET",
-            `/v1/executions/${encodeURIComponent(executionId)}/status`,
-        );
-    } catch (_) {
-        return null;
-    }
+    const [status] = await apiJson("POST", "/v1/executions/status/batch", { execution_ids: [executionId] });
+    return status ?? null;
 }
 
-async function createdParams(executionId) {
-    try {
-        const payload = await apiJson(
-            "GET",
-            `/v1/executions/${encodeURIComponent(executionId)}/events`
-            + "?cursor_kind=version_from&cursor=0&including_cursor=true&length=1",
-        );
-        const params = payload.events?.[0]?.event?.created?.params;
-        if (!Array.isArray(params)) return null;
-        return {
-            prompt: typeof params[0] === "string" ? params[0] : "",
-            backend: typeof params[1] === "string" ? params[1] : null,
-            effort: typeof params[3] === "string" ? params[3] : null,
-        };
-    } catch (_) {
-        return null;
-    }
-}
-
-// ----- response-stream plumbing ----------------------------------------------
-
-function createdAtOf(response) {
-    return response?.event?.created_at ?? "";
-}
+// ----- session events ---------------------------------------------------------
 
 function projectSessionStarted(started) {
     return {
@@ -714,6 +676,18 @@ function lastReplyTurn(events) {
 
 // ----- HTTP -------------------------------------------------------------------
 
+// Reads retry in place: the activity itself has max_retries = 0.
+async function sql(text, args) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await query(text, args);
+        } catch (error) {
+            if (attempt >= GET_ATTEMPTS) throw new Error(`session database: ${message(error)}`);
+            await sleepMs(100 * attempt);
+        }
+    }
+}
+
 function apiBase() {
     const base = process.env["OBELISK_API_URL"];
     if (!base) throw new Error("OBELISK_API_URL is not configured");
@@ -736,11 +710,12 @@ async function apiJson(method, path, body) {
     }
 }
 
-// GETs retry transport errors in place: the activity itself has max_retries = 0.
+// GETs and status reads retry transport errors in place: the activity itself
+// has max_retries = 0.
 const GET_ATTEMPTS = 3;
 
 async function apiText(method, path, body) {
-    const attempts = method === "GET" ? GET_ATTEMPTS : 1;
+    const attempts = method === "GET" || path === "/v1/executions/status/batch" ? GET_ATTEMPTS : 1;
     let resp;
     for (let attempt = 1; resp === undefined; attempt++) {
         try {

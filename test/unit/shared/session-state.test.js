@@ -12,8 +12,6 @@ import {
     projectLatestWindow,
     projectSessionState,
     scanMarkers,
-    sessionEventList,
-    sessionEventValue,
 } from "../../../src/shared/session-state.js";
 
 function project(overrides = {}) {
@@ -87,6 +85,19 @@ test("a later turn's terminal event supersedes an earlier completed reply", () =
     assert.equal(project({ markers: queuedShellOnly }), SESSION_STATES.SHELL_ONLY);
 });
 
+test("a session without its execution is archived", () => {
+    assert.equal(project({ status: "archived" }), SESSION_STATES.ARCHIVED);
+});
+
+test("a failed upgrade overrides every unfinished state", () => {
+    assert.equal(project({ upgradeFailed: true }), SESSION_STATES.UPGRADE_FAILED);
+    assert.equal(project({ status: "paused", upgradeFailed: true }), SESSION_STATES.UPGRADE_FAILED);
+    assert.equal(
+        project({ status: "finished", resultKind: { ok: null }, upgradeFailed: true }),
+        SESSION_STATES.FINISHED_OK,
+    );
+});
+
 test("paused, running, and unknown statuses map directly", () => {
     assert.equal(project({ status: "paused" }), SESSION_STATES.PAUSED);
     assert.equal(project({ status: "running" }), SESSION_STATES.WORKING);
@@ -149,51 +160,14 @@ test("scanMarkers accepts the pre-id MAX_STEPS text fallback", () => {
     assert.equal(markers.stepLimitTurn, 1);
 });
 
-// One GET /responses row as served (the record-output stub's result hides
-// three levels deep). record-output batches events, so a row's payload is a
-// list; callers usually pass a single-element array.
-function row(values) {
-    return {
-        event: {
-            created_at: "2026-08-25T00:00:00Z",
-            event: {
-                join_set_id: "n:session-events",
-                event: { type: "child_execution_finished", result: { ok: { value: values } } },
-            },
-        },
-    };
-}
-
-// A row written before record-output started batching (protocol_version <
-// 10): a lone event object, not a list. Old rows never disappear once
-// recorded, so readers must keep accepting this shape indefinitely.
-function oldRow(value) {
-    return {
-        event: {
-            created_at: "2026-08-25T00:00:00Z",
-            event: {
-                join_set_id: "n:session-events",
-                event: { type: "child_execution_finished", result: { ok: { value } } },
-            },
-        },
-    };
-}
-
-test("sessionEventValue unwraps the recorded stub payload", () => {
-    const value = { agent_status: { working: false, turn_index: 1 } };
-    assert.deepEqual(sessionEventValue(row([value])), [value]);
-    assert.equal(sessionEventValue({ event: { event: { event: { type: "other" } } } }), null);
-    assert.equal(sessionEventValue(undefined), null);
-});
-
 test("latest-window scan lets the newest status win over older turns", () => {
-    // Pages arrive oldest-first even in the older direction; a session parked
-    // after its final answer must not read the earlier model turn's true.
+    // Events arrive oldest-first; a session parked after its final answer
+    // must not read the earlier model turn's true.
     const scan = projectLatestWindow([
-        row([{ agent_status: { working: true, turn_index: 0 } }]),
-        row([{ assistant_reply: { content_json: JSON.stringify([{ type: "text", text: "done" }]), turn_complete: true, turn_index: 0 } }]),
-        row([{ input_offered: { execution_id: "E_s.n:user_3", turn_index: 0 } }]),
-        row([{ agent_status: { working: false, turn_index: 0 } }]),
+        { agent_status: { working: true, turn_index: 0 } },
+        { assistant_reply: { content_json: JSON.stringify([{ type: "text", text: "done" }]), turn_complete: true, turn_index: 0 } },
+        { input_offered: { execution_id: "E_s.n:user_3", turn_index: 0 } },
+        { agent_status: { working: false, turn_index: 0 } },
     ]);
     assert.equal(scan.working, false);
     assert.equal(scan.offerId, "E_s.n:user_3");
@@ -201,7 +175,7 @@ test("latest-window scan lets the newest status win over older turns", () => {
 });
 
 test("latest-window scan reports null flags when nothing matches", () => {
-    const scan = projectLatestWindow([row([{ session_started: { prompt: "p" } }])]);
+    const scan = projectLatestWindow([{ session_started: { prompt: "p" } }]);
     assert.equal(scan.working, null);
     assert.equal(scan.offerId, null);
     assert.deepEqual(scan.markers, emptyMarkers());
@@ -210,58 +184,30 @@ test("latest-window scan reports null flags when nothing matches", () => {
 
 test("latest-window scan invalidates a turn's offer until the next one is advertised", () => {
     const ended = projectLatestWindow([
-        row([{ input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } }]),
-        row([{ shell_output: { id: "shell-0", turn_complete: true, turn_index: 0 } }]),
+        { input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } },
+        { shell_output: { id: "shell-0", turn_complete: true, turn_index: 0 } },
     ]);
     assert.equal(ended.offerId, null);
 
     const advanced = projectLatestWindow([
-        row([{ input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } }]),
-        row([{ assistant_reply: { content_json: "[]", turn_complete: true, turn_index: 0 } }]),
-        row([{ input_offered: { execution_id: "E_s.n:user-1_1", turn_index: 1 } }]),
+        { input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } },
+        { assistant_reply: { content_json: "[]", turn_complete: true, turn_index: 0 } },
+        { input_offered: { execution_id: "E_s.n:user-1_1", turn_index: 1 } },
     ]);
     assert.equal(advanced.offerId, "E_s.n:user-1_1");
 });
 
-test("latest-window scan applies every event in a batched row, in order", () => {
-    // record-output now packs a shell turn's tail (shell_output, agent_status,
-    // input_offered) into one row; all three must still apply in order,
-    // exactly as if they had arrived as three separate rows.
+test("latest-window scan applies every event of one append, in order", () => {
+    // A shell turn's tail (shell_output, agent_status, input_offered) lands in
+    // one append; all three apply in order.
     const scan = projectLatestWindow([
-        row([{ input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } }]),
-        row([
-            { shell_output: { id: "shell-0", turn_complete: true, turn_index: 0 } },
-            { agent_status: { working: false, turn_index: 0 } },
-            { input_offered: { execution_id: "E_s.n:user-1_1", turn_index: 1 } },
-        ]),
+        { input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } },
+        { shell_output: { id: "shell-0", turn_complete: true, turn_index: 0 } },
+        { agent_status: { working: false, turn_index: 0 } },
+        { input_offered: { execution_id: "E_s.n:user-1_1", turn_index: 1 } },
     ]);
     assert.equal(scan.offerId, "E_s.n:user-1_1");
     assert.equal(scan.working, false);
     assert.equal(scan.markers.lastShellTurn, 0);
     assert.equal(scan.markers.hasShellEvents, true);
-});
-
-test("sessionEventList normalizes both old scalar rows and new batched rows", () => {
-    const value = { agent_status: { working: true, turn_index: 0 } };
-    assert.deepEqual(sessionEventList(oldRow(value)), [value]);
-    assert.deepEqual(sessionEventList(row([value])), [value]);
-    assert.deepEqual(sessionEventList(row([value, value])), [value, value]);
-    assert.deepEqual(sessionEventList({ event: { event: { event: { type: "other" } } } }), []);
-});
-
-test("latest-window scan does not crash on pre-batching rows recorded before this protocol bump", () => {
-    // Regression: a plain event object is not iterable. A for-of straight
-    // over sessionEventValue's result crashed on any session with history
-    // predating the record-output batching change, taking the whole sidebar
-    // listing down with it (one bad session poisons the aggregate query).
-    const scan = projectLatestWindow([
-        oldRow({ input_offered: { execution_id: "E_s.n:user-0_2", turn_index: 0 } }),
-        oldRow({ agent_status: { working: true, turn_index: 0 } }),
-        row([
-            { agent_status: { working: false, turn_index: 0 } },
-            { input_offered: { execution_id: "E_s.n:user-1_1", turn_index: 1 } },
-        ]),
-    ]);
-    assert.equal(scan.offerId, "E_s.n:user-1_1");
-    assert.equal(scan.working, false);
 });

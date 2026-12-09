@@ -1,10 +1,14 @@
 set positional-arguments
 
-# Obelisk, plus the local browser service when obelisknet-local is available.
+# Obelisk with the session database, plus the local browser service.
 serve:
   ./scripts/serve.sh
 
 verify:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  # verify resolves env but opens no connection: any URL fits.
+  export DATABASE_URL=${DATABASE_URL:-http://127.0.0.1:9198}
   obelisk server verify --dev --server-config server.toml --deployment deployment.toml --app-config app.toml
 
 test: test-js test-e2e

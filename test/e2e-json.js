@@ -36,8 +36,8 @@ switch (command) {
         process.stdout.write(json()?.transcript?.input_offer?.id ?? "");
         break;
     }
-    case "response-cursor": {
-        process.stdout.write(String(json()?.transcript?.response_cursor ?? 0));
+    case "event-cursor": {
+        process.stdout.write(String(json()?.transcript?.event_cursor ?? 0));
         break;
     }
     case "pending-ask-id": {
@@ -64,42 +64,28 @@ switch (command) {
         break;
     }
     case "shell-event": {
-        // Build the typed injection stub payload for one shell turn. Script is
-        // read from a file so multi-line scripts need no shell-side escaping.
+        // The shell_output projected for one shell id, as the UI serves it.
         const id = process.argv[3];
-        const script = fs.readFileSync(process.argv[4], "utf8");
-        process.stdout.write(JSON.stringify({ ok: { shell: { id, script, stdin: "" } } }));
+        const event = json()?.transcript?.shell_events?.find((candidate) => candidate.id === id);
+        if (!event) process.exit(1);
+        process.stdout.write(JSON.stringify(event));
         break;
     }
     case "shell-stdout": {
-        // Extract stdout from a record-output result. `execution result -j`
-        // yields {ok: [...events]} (record-output batches events into a
-        // list); find the batch's shell_output. Stderr and a non-zero exit
-        // go to stderr so a failing turn is visible in the log.
-        const outer = json();
-        if (outer && typeof outer === "object" && outer.err !== undefined) {
-            console.error(`record-output returned an error: ${JSON.stringify(outer.err)}`);
-            process.exit(1);
-        }
-        const record = (outer?.ok ?? []).find((event) => event?.shell_output)?.shell_output;
-        if (!record) {
-            console.error(`record-output returned an unexpected value: ${JSON.stringify(outer)}`);
-            process.exit(1);
-        }
-        const result = record.result ?? {};
+        // Stdout of a shell-event. Stderr and a non-zero exit go to stderr so
+        // a failing turn is visible in the log.
+        const result = json()?.result ?? {};
         process.stdout.write(shellStream(result, "stdout"));
         process.stderr.write(shellStream(result, "stderr"));
         if (result.exit_code) process.stderr.write(`\n[exit ${result.exit_code}]\n`);
         break;
     }
     case "shell-stderr": {
-        const record = (json()?.ok ?? []).find((event) => event?.shell_output)?.shell_output;
-        if (!record) process.exit(1);
-        process.stdout.write(shellStream(record.result ?? {}, "stderr"));
+        process.stdout.write(shellStream(json()?.result ?? {}, "stderr"));
         break;
     }
     case "check-shell-notification": {
-        const record = (json()?.ok ?? []).find((event) => event?.shell_output)?.shell_output;
+        const record = json();
         const valid = record?.id === "shell-e2e-1"
             && record.turn_index === 0
             && record.turn_complete === true

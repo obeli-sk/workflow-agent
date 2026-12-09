@@ -1,7 +1,7 @@
 // Obelisk access for the webhook: read-only REST fetches plus the native
 // mutation host calls.
 //
-// The UI polls statuses, responses and logs every few seconds; routing every
+// The UI polls statuses and logs every few seconds; routing every
 // read through a child activity (one execution per call) flooded the server with
 // thousands of short executions. A webhook can speak to the Obelisk REST API
 // directly, so these GETs run as plain fetches. Mutations (pause/unpause/cancel/
@@ -20,6 +20,26 @@ async function apiGet(label, path, accept = "application/json") {
     try {
         resp = await fetch(`${API_BASE}${path}`, {
             headers: { accept, authorization: `Bearer ${OBELISK_API_TOKEN}` },
+        });
+    } catch (e) {
+        throw new Error(`${label}: ${String(e)}`);
+    }
+    const text = await resp.text();
+    if (!resp.ok) throw new Error(`${label}: HTTP ${resp.status}: ${text}`);
+    return text;
+}
+
+async function apiPost(label, path, body) {
+    let resp;
+    try {
+        resp = await fetch(`${API_BASE}${path}`, {
+            method: "POST",
+            headers: {
+                accept: "application/json",
+                authorization: `Bearer ${OBELISK_API_TOKEN}`,
+                "content-type": "application/json",
+            },
+            body: JSON.stringify(body),
         });
     } catch (e) {
         throw new Error(`${label}: ${String(e)}`);
@@ -49,41 +69,21 @@ export async function listExecutions(
     return apiGetJson("list-executions", `/v1/executions?${params.join("&")}`);
 }
 
-export async function getExecutionStatus(id) {
-    return apiGetJson(`get-execution ${id}`, `/v1/executions/${encodeURIComponent(id)}/status`);
+// Unfinished executions, derived ones included, whose auto-upgrade to the
+// active deployment failed, newest first.
+export async function listUpgradeFailed(executionIdPrefix, length) {
+    const params = ["upgrade_failed=true", "show_derived=true", `length=${length}`];
+    if (executionIdPrefix) params.push(`execution_id_prefix=${encodeURIComponent(executionIdPrefix)}`);
+    return apiGetJson("list-upgrade-failed", `/v1/executions?${params.join("&")}`);
+}
+
+// Statuses of up to 200 executions; missing ones are left out.
+export async function getExecutionStatuses(ids) {
+    return activityJson("get-execution-statuses", await apiPost("get-execution-statuses", "/v1/executions/status/batch", { execution_ids: ids }));
 }
 
 export async function getExecutionRecord(id) {
     return apiGetJson(`get-execution-record ${id}`, `/v1/executions/${encodeURIComponent(id)}`);
-}
-
-export async function getExecutionEvents(id, cursorKind, cursor, includingCursor, length) {
-    const kind = cursorKind === "version_from" ? "version_from" : "version";
-    const version = Number.isFinite(cursor) && cursor > 0 ? Math.trunc(cursor) : 0;
-    const params = [
-        `${kind}=${encodeURIComponent(String(version))}`,
-        `including_cursor=${includingCursor ? "true" : "false"}`,
-        `length=${encodeURIComponent(String(length || 200))}`,
-    ];
-    return apiGetJson(`get-events ${id}`, `/v1/executions/${encodeURIComponent(id)}/events?${params.join("&")}`);
-}
-
-export async function getExecutionResponses(id, joinSet, cursor, includingCursor, length) {
-    const current = Number.isFinite(cursor) && cursor > 0 ? Math.trunc(cursor) : 0;
-    const params = [
-        `join_set=${encodeURIComponent(joinSet)}`,
-        `cursor=${encodeURIComponent(String(current))}`,
-        `including_cursor=${includingCursor ? "true" : "false"}`,
-        `length=${encodeURIComponent(String(length || 200))}`,
-    ];
-    return apiGetJson(`get-responses ${id}`, `/v1/executions/${encodeURIComponent(id)}/responses?${params.join("&")}`);
-}
-
-export async function getLatestExecutionResponses(id, joinSet, length) {
-    return apiGetJson(
-        `get-latest-responses ${id}`,
-        `/v1/executions/${encodeURIComponent(id)}/responses?join_set=${encodeURIComponent(joinSet)}&direction=older&length=${encodeURIComponent(String(length || 50))}`,
-    );
 }
 
 export async function getExecutionLogs(id, showDerived, cursor, includingCursor, length) {
@@ -154,10 +154,3 @@ export function followStatuses(ids) {
     });
 }
 
-export function followResponses(id, joinSet, cursor) {
-    const current = Number.isFinite(cursor) && cursor > 0 ? Math.trunc(cursor) : 0;
-    return apiStream(
-        `follow-responses ${id}`,
-        `/v1/executions/${encodeURIComponent(id)}/responses?follow=true&join_set=${encodeURIComponent(joinSet)}&cursor=${current}`,
-    );
-}

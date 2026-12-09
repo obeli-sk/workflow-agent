@@ -16,14 +16,17 @@ interface chat {
     rate-limited(rate-limit),
   }
 
-  // Carries new messages and accepted LLM execution IDs; the activity reconstructs history.
+  // Carries the messages new since the session's previous accepted call; the
+  // activity prepends the first `history-length` accepted exchanges of
+  // `session-id` from the session database.
   completion: func(
     system: string,
     delta-json: string,
     tools-json: string,
     model: string,
     effort: string,
-    history-ids: list<string>,
+    session-id: string,
+    history-length: u32,
     // Empty selects the model's configured API.
     api: string,
   ) -> result<completion-result, string>;

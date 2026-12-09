@@ -9,7 +9,8 @@
         flake-utils.follows = "flake-utils";
       };
     };
-    # The cloud's browser service for `just serve`.
+    # `obelisknet-local sql` serves the session database (`just serve`, e2e);
+    # `obelisknet-local browser` is the cloud's browser service.
     obelisknet-local = {
       url = "github:obeli-sk/obelisknet-local";
       inputs = {

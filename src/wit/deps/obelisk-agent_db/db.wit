@@ -1,0 +1,164 @@
+package obelisk-agent:db;
+
+// SOURCE OF TRUTH for what a session publishes. The workflow
+// (workflow/session.js) appends its events and accepted LLM exchanges through
+// `append`; the web UI (webhook/lib/transcript.js) and peer sessions
+// (activity/chat.js) read the `events` table to render the transcript and the
+// LLM activity reads `llm_history` to rebuild the conversation
+// (activity/llm-history.js). Changing an event shape here is the one edit that
+// ripples to every reader.
+interface sessions {
+  record message-sender {
+    kind: string,
+    execution-id: option<string>,
+    name: option<string>,
+  }
+
+  record session-started-event {
+    protocol-version: u32,
+    prompt: string,
+    backend: string,
+    effort: string,
+    api: string,
+    system-prompt: string,
+  }
+
+  // A fresh user-input offer is open: its execution-id is the
+  // obelisk-agent:stub/stub.injection execution the UI or a peer fulfils to
+  // inject a prompt, a shell script or an interrupt.
+  record input-offered-event {
+    execution-id: string,
+    turn-index: u64,
+  }
+
+  record agent-status-event {
+    working: bool,
+    turn-index: u64,
+  }
+
+  // Published when a bash script starts, carrying the interrupt offer's
+  // execution id so the UI (on that script's transcript card) and peer
+  // sessions (`chat interrupt`) can arm it while the script runs.
+  record shell-started-event {
+    id: string,
+    offer-id: string,
+    turn-index: u64,
+  }
+
+  record human-input-requested-event {
+    execution-id: string,
+    question: string,
+    turn-index: u64,
+  }
+
+  record human-input-resolved-event {
+    execution-id: string,
+    turn-index: u64,
+    answer: string,
+  }
+
+  record user-message-event {
+    id: string,
+    text: string,
+    turn-index: u64,
+    sender: option<message-sender>,
+  }
+
+  record agent-error-event {
+    id: string,
+    text: string,
+    turn-index: u64,
+  }
+
+  // Also sets the session's name in the `sessions` table.
+  record session-renamed-event {
+    name: string,
+  }
+
+  record assistant-reply-event {
+    content-json: string,
+    turn-index: u64,
+    // The per-turn model-invocation index (1-based); with turn-index and the
+    // in-reply tool-call id it uniquely identifies a step and its results.
+    step: u64,
+    duration-milliseconds: u64,
+    turn-complete: bool,
+  }
+
+  variant output-chunk {
+    stdout(string),
+    stderr(string),
+  }
+
+  record shell-result {
+    // stdout and stderr interleaved in write order, so a reader can see which
+    // stderr line landed between which stdout lines (two flat strings cannot).
+    output: list<output-chunk>,
+    exit-code: s32,
+    // Set when the script was cut short at a durable boundary before its
+    // natural end: "timeout" (the tool's watchdog fired) or "operator"
+    // (someone wrote the interrupt offer). Exit codes follow: 124 and 130.
+    interrupted: option<string>,
+  }
+
+  variant tool-output {
+    ok(shell-result),
+    error(string),
+  }
+
+  record tool-result-event {
+    id: string,
+    output: tool-output,
+    turn-index: u64,
+    // The producing step's per-turn index; pairs this result to its call
+    // without relying on id (which restarts each step) or emission order.
+    step: u64,
+    duration-milliseconds: u64,
+  }
+
+  record shell-output-event {
+    id: string,
+    script: string,
+    %result: shell-result,
+    turn-index: u64,
+    duration-milliseconds: u64,
+    turn-complete: bool,
+  }
+
+  variant session-event {
+    session-started(session-started-event),
+    input-offered(input-offered-event),
+    agent-status(agent-status-event),
+    shell-started(shell-started-event),
+    human-input-requested(human-input-requested-event),
+    human-input-resolved(human-input-resolved-event),
+    user-message(user-message-event),
+    assistant-reply(assistant-reply-event),
+    agent-error(agent-error-event),
+    session-renamed(session-renamed-event),
+    tool-result(tool-result-event),
+    shell-output(shell-output-event),
+  }
+
+  // One accepted LLM call: the messages sent since the previous one and the
+  // assistant reply, both JSON arrays.
+  record history-entry {
+    delta-json: string,
+    content-json: string,
+  }
+
+  // Appends `events` as rows `first-seq`, `first-seq + 1`, ... and `history`
+  // as entries `first-history-index`, ... of the session. Rows that already
+  // exist are kept, so a retried call changes nothing.
+  append: func(
+    session-id: string,
+    first-seq: u64,
+    events: list<session-event>,
+    first-history-index: u32,
+    history: list<history-entry>,
+  ) -> result<_, string>;
+}
+
+world exports {
+  export sessions;
+}

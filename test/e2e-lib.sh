@@ -60,12 +60,18 @@ e2e_init() {
     export OBELISK__WEBUI__LISTENING_ADDR="127.0.0.1:$((api_port + 200))"
     export OBELISK__HTTP_SERVER__DEBUG__LISTENING_ADDR="127.0.0.1:$((api_port + 400))"
     export OBELISK__DATABASE__SQLITE__DIRECTORY="${E2E_TMP}/obelisk-sqlite"
+    # A fresh session database on its own port (scripts/with-sql.sh).
+    unset DATABASE_URL LOCAL_SQL
+    export SQL_LISTEN="127.0.0.1:$((api_port + 600))"
+    export SQL_DB="${E2E_TMP}/sessions.db"
     # Keep default E2E startup hermetic and tokenless; a dedicated suite overrides this.
     export APPS_JSON="[]"
     # Closed port, so no suite reaches a real LLM on the 9190 default; interrupt sets its own fake.
     export LLM_BASE_URL="http://127.0.0.1:9"
     # Closed port, so no suite reaches obeli.sk for example mounts; mount suites start their own mock.
     export EXAMPLES_URL="http://127.0.0.1:9"
+    # The release under test; the examples mock serves any version.
+    export OBELISK_VERSION="v0.43.0"
     # No live docs fetch at session start; the system prompt keeps its placeholder.
     export DOCS_URLS_JSON="[]"
 
@@ -91,7 +97,10 @@ e2e_cleanup() {
     [[ -z "$E2E_EXAMPLES_PID" ]] || kill "$E2E_EXAMPLES_PID" 2>/dev/null || true
     if [[ -n "$E2E_SERVER_PID" ]]; then
         echo ">>> stopping isolated obelisk server (pid $E2E_SERVER_PID)"
-        kill -SIGINT "$E2E_SERVER_PID" 2>/dev/null || true
+        # TERM, not INT: with-sql.sh runs in the background of a non-interactive
+        # shell, so it ignores SIGINT; the SIGKILL fallback would orphan obelisk
+        # and obelisknet-local, which then hold the ports for the next run.
+        kill -SIGTERM "$E2E_SERVER_PID" 2>/dev/null || true
         local waited=0
         while kill -0 "$E2E_SERVER_PID" 2>/dev/null; do
             if [[ $waited -ge 5 ]]; then
@@ -105,7 +114,7 @@ e2e_cleanup() {
     if ((${#E2E_DEPLOYMENTS[@]})); then
         rm -f -- "${E2E_DEPLOYMENTS[@]}"
     fi
-    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite"
+    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite and ${SQL_DB}"
 }
 
 # Done waiting once the API answers or the server process has exited.
@@ -117,9 +126,9 @@ e2e_start_server() {
     local deployment="${1:-$ROOT/deployment.toml}"
     export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}"
 
-    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite)"
+    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite, sessions: ${SQL_DB})"
     # --dev starts the `internal` server, which serves the UI, without credentials.
-    "$OBELISK" server run --dev \
+    "$ROOT/scripts/with-sql.sh" "$OBELISK" server run --dev \
         --server-config "${E2E_SERVER_CONFIG:-$ROOT/server.toml}" \
         --app-config "${E2E_APP_CONFIG:-$ROOT/app.toml}" \
         --deployment "$deployment" \

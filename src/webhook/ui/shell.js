@@ -89,6 +89,10 @@ const SHELL_HTML = `<!doctype html>
   .status.awaiting { color: var(--accent); font-weight: 600; }
   .status.timeout, .status.permanently_failed, .status.permanently_timed_out, .status.err { color: var(--err); }
   .ago { color: var(--faint); font-size: 0.95em; }
+  .stuck-banner { display: block; margin: 0 0.5rem 0.4rem; padding: 0.5rem 0.7rem; border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err); border-radius: 8px; font-size: 0.82em; text-decoration: none; }
+  .stuck-banner:hover { text-decoration: underline; }
+  .stuck-banner[hidden] { display: none; }
+  .stuck-notice { margin: 0 0 1rem; padding: 0.7rem 0.9rem; border: 1px solid var(--err-line); background: var(--err-bg); color: var(--err); border-radius: 8px; font-size: 0.9em; }
 
   /* Main pane */
   main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
@@ -265,6 +269,7 @@ const SHELL_HTML = `<!doctype html>
     <h1>obelisk-agent</h1>
     <button type="button" id="new-convo">+ New conversation</button>
   </header>
+  <a class="stuck-banner" id="stuck-banner" target="_blank" rel="noopener" hidden></a>
   <div class="runs" id="runs"></div>
 </aside>
 <main>
@@ -351,6 +356,10 @@ const watchedStatuses = new Map();
 function execLink(id) {
   return OBELISK_UI_URL + '/execution/' + encodeURIComponent(id);
 }
+
+// The web UI's execution list filtered to executions whose upgrade failed.
+const UPGRADE_FAILED_LINK = OBELISK_UI_URL
+  + '/execution/list?show_derived=true&show_webhooks=true&upgrade=upgrade_failed';
 
 function esc(s) {
   return String(s)
@@ -450,10 +459,7 @@ function ensureWatch() {
   watchKey = key;
   if (!key) return;
   const query = new URLSearchParams();
-  if (run) {
-    query.set('run', run);
-    if (state.transcript?.workflow_id === run) query.set('cursor', String(state.transcript.response_cursor || 0));
-  }
+  if (run) query.set('run', run);
   if (ids.length) query.set('ids', ids.join(','));
   const source = new EventSource('/api/watch?' + query.toString());
   watchSource = source;
@@ -471,9 +477,6 @@ function ensureWatch() {
   });
   source.addEventListener('statuses', (ev) => {
     if (watchSource === source) onWatchStatuses(JSON.parse(ev.data));
-  });
-  source.addEventListener('run', () => {
-    if (watchSource === source) requestDetailRefresh();
   });
   source.addEventListener('end', () => {
     source.close();
@@ -508,6 +511,7 @@ function refreshSidebar() {
       if (!r.ok) return;
       const data = await r.json();
       state.runs = data.runs || [];
+      renderStuckBanner(data.upgrade_failed);
       renderSidebar();
       ensureWatch();
     } catch (_) {
@@ -517,6 +521,19 @@ function refreshSidebar() {
     }
   })();
   return sidebarRequest;
+}
+
+// Stuck executions include webhooks and children that are not sessions, so the
+// count comes from the server rather than from the listed runs.
+function renderStuckBanner(info) {
+  const banner = document.getElementById('stuck-banner');
+  const count = info?.count || 0;
+  banner.hidden = count === 0;
+  if (count === 0) return;
+  banner.href = UPGRADE_FAILED_LINK;
+  banner.title = 'Replaying these executions on the active deployment failed (a non-deterministic change). They resume once a compatible deployment is active.';
+  banner.textContent = (info.more ? count + '+' : count)
+    + (count === 1 ? ' execution is' : ' executions are') + ' stuck after an upgrade';
 }
 
 function renderSidebar() {
@@ -579,7 +596,7 @@ function refreshDetail() {
       const query = new URLSearchParams();
       if (state.transcript?.workflow_id) {
         query.set('workflow_id', state.transcript.workflow_id);
-        query.set('response_cursor', String(state.transcript.response_cursor || 0));
+        query.set('event_cursor', String(state.transcript.event_cursor || 0));
       }
       const suffix = query.toString() ? '?' + query.toString() : '';
       const r = await fetch('/api/runs/' + encodeURIComponent(selected) + suffix, {
@@ -658,7 +675,7 @@ function mergeTranscript(delta) {
       session_started: null,
       input_offer: null,
       agent_working: false,
-      response_cursor: 0,
+      event_cursor: 0,
     };
   }
   const contentChanged = reset
@@ -690,7 +707,7 @@ function mergeTranscript(delta) {
   if (Object.prototype.hasOwnProperty.call(delta, 'agent_working')) {
     state.transcript.agent_working = delta.agent_working === true;
   }
-  state.transcript.response_cursor = delta.response_cursor || state.transcript.response_cursor;
+  state.transcript.event_cursor = delta.event_cursor || state.transcript.event_cursor;
   return contentChanged;
 }
 
@@ -1048,6 +1065,7 @@ function renderDetail(forceScroll = false) {
     pending_asks: d.pending_asks,
     input_offer: d.input_offer,
     agent_working: d.agent_working,
+    upgrade_failed: d.upgrade_failed,
   });
   if (sig === state.lastSig) {
     if (stick) {
@@ -1091,6 +1109,11 @@ function renderDetail(forceScroll = false) {
   ).join('') : '';
 
   const finalHtml = renderFinal(d);
+  const stuckHtml = d.upgrade_failed
+    ? '<div class="stuck-notice">This run is stuck: replaying it on the active deployment failed, '
+      + 'meaning a deployed change is not deterministic for its history. It resumes once a compatible '
+      + 'deployment is active. <a href="' + esc(execLink(d.id)) + '" target="_blank" rel="noopener">Details in the web UI</a></div>'
+    : '';
   const pauseBtn = phase === 'active'
     ? ' &middot; <button type="button" id="pause-btn">pause</button>'
     : (phase === 'paused' ? ' &middot; <button type="button" id="unpause-btn">unpause</button>' : '');
@@ -1123,6 +1146,7 @@ function renderDetail(forceScroll = false) {
     + '</div>'
     + '</div>'
     + '<div id="detail-body">'
+    + stuckHtml
     + '<div id="sysprompt-slot">' + renderSysprompt() + '</div>'
     + '<div id="logs-slot">' + renderLogs() + '</div>'
     + (d.prompt ? '<div class="bubble user"><div class="label">prompt</div>' + preBlock(d.prompt) + '</div>' : '')

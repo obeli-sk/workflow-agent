@@ -53,7 +53,7 @@ export default async function handle(request) {
             if (!id) return jsonError(400, "missing run id");
             return jsonResponse(await detailRun(id, {
                 workflowId: query.workflow_id || "",
-                responseCursor: nonNegativeInteger(query.response_cursor),
+                eventCursor: nonNegativeInteger(query.event_cursor),
             }));
         }
         if (method === "GET" && path.startsWith("/api/logs/")) {
@@ -64,7 +64,6 @@ export default async function handle(request) {
         if (method === "GET" && path === "/api/watch") {
             return await watchResponse({
                 run: query.run || "",
-                cursor: nonNegativeInteger(query.cursor),
                 ids: (query.ids || "").split(",").filter(Boolean),
             });
         }

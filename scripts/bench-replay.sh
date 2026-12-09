@@ -71,7 +71,7 @@ wait_for_offer
 "$OBELISK" execution pause --api-url "$E2E_API_URL" "$SESSION_ID"
 
 stop_server() {
-    kill -SIGINT "$E2E_SERVER_PID"
+    kill -SIGTERM "$E2E_SERVER_PID"  # with-sql.sh ignores SIGINT (see e2e_cleanup)
     wait "$E2E_SERVER_PID" || true
     E2E_SERVER_PID=''
 }

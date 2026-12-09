@@ -1,7 +1,7 @@
 // Prompt caching needs each request to repeat the previous one byte for byte
 // and only append to it. These tests replay a growing conversation the way the
-// chat workflow drives it: each call sends its new messages as the delta, and
-// names the earlier accepted LLM executions whose events hold the history.
+// session workflow drives it: each call sends its new messages as the delta,
+// and the accepted exchange is appended to llm_history before the next call.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,20 +19,22 @@ const toolResult = (id, content) => ({ role: "user", content: [{ type: "tool_res
 const DELTAS = [[user("fetch the page")], [toolResult("call_1", "{\"status\":200}")], [user("and again")]];
 
 function response(status, text) {
-    return { status, ok: status >= 200 && status < 300, headers: { get: () => null }, text: async () => text, json: async () => JSON.parse(text) };
+    return { status, ok: status >= 200 && status < 300, headers: { get: () => null }, text: async () => text };
 }
 
-// Obelisk's batch events answer: each execution's Created params carry the
-// delta it was sent, its Finished retval the reply.
-function historyEvents(history, ids) {
-    return JSON.stringify(ids.map((id) => {
-        const entry = history.find((e) => e.id === id);
-        return {
-            execution_id: id,
-            created: { version: 0, event: { created: { params: [SYSTEM, entry.delta_json, TOOLS, "test-model", "", []] } } },
-            finished: { version: 2, event: { finished: { retval: { ok: { value: { reply: { content_json: entry.content_json } } } } } } },
-        };
-    }));
+// Hrana answer for the llm_history query: `idx, delta_json, content_json` rows.
+function historyRows(history, length) {
+    const text = (value) => ({ type: "text", value });
+    const rows = history.slice(0, length).map((entry, idx) => [
+        { type: "integer", value: String(idx) }, text(entry.delta_json), text(entry.content_json),
+    ]);
+    const result = { cols: [{ name: "idx" }, { name: "delta_json" }, { name: "content_json" }], rows };
+    return JSON.stringify({
+        results: [
+            { type: "ok", response: { type: "batch", result: { step_results: [result], step_errors: [null] } } },
+            { type: "ok", response: { type: "close" } },
+        ],
+    });
 }
 
 const ANTHROPIC_TOOL_TURN = [
@@ -72,13 +74,12 @@ const REPLIES = {
 
 // Runs the conversation against `api` and returns each request body as sent.
 async function converse(api) {
-    const keys = ["AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY", "OBELISK_API_URL", "OBELISK_API_TOKEN"];
+    const keys = ["AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY", "DATABASE_URL"];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     const previousFetch = globalThis.fetch;
     process.env.AGENT_MODELS = JSON.stringify([{ id: "test-model", api_type: api }]);
     process.env.LLM_BASE_URL = "http://llm.test/v1";
-    process.env.OBELISK_API_URL = "http://obelisk.test";
-    process.env.OBELISK_API_TOKEN = "token";
+    process.env.DATABASE_URL = "http://db.test";
     delete process.env.LLM_API_KEY;
 
     const history = [];
@@ -86,15 +87,19 @@ async function converse(api) {
     globalThis.fetch = async (url, init) => {
         const body = init?.body ? JSON.parse(init.body) : null;
         if (url === "http://llm.test/v1/models") return response(404, "");
-        if (url === "http://obelisk.test/v1/executions/events/batch") return response(200, historyEvents(history, body.execution_ids));
+        if (url === "http://db.test/v2/pipeline") {
+            const args = body.requests[0].batch.steps[0].stmt.named_args;
+            const length = Number(args.find((arg) => arg.name === "length").value.value);
+            return response(200, historyRows(history, length));
+        }
         bodies.push(body);
         return response(200, REPLIES[api](bodies.length - 1));
     };
     try {
         for (const delta of DELTAS) {
             const deltaJson = JSON.stringify(delta);
-            const result = await completion(SYSTEM, deltaJson, TOOLS, "test-model", "", history.map((e) => e.id), api);
-            history.push({ id: `E_llm_${history.length}`, delta_json: deltaJson, content_json: result.reply.content_json });
+            const result = await completion(SYSTEM, deltaJson, TOOLS, "test-model", "", "E_test", history.length, api);
+            history.push({ delta_json: deltaJson, content_json: result.reply.content_json });
         }
     } finally {
         globalThis.fetch = previousFetch;
@@ -186,7 +191,7 @@ test("reasoning stored by another API is not sent to anthropic-messages", async 
             { role: "assistant", content: [{ type: "openai_reasoning", item: RESPONSES_REASONING }, { type: "openai_reasoning_details", details: CHAT_REASONING }, { type: "text", text: "Done." }] },
             user("thanks"),
         ];
-        await completion(SYSTEM, JSON.stringify(delta), TOOLS, "test-model", "", [], "anthropic-messages");
+        await completion(SYSTEM, JSON.stringify(delta), TOOLS, "test-model", "", "E_test", 0, "anthropic-messages");
     } finally {
         globalThis.fetch = previousFetch;
         for (const key of keys) {

@@ -10,6 +10,13 @@ llm = { type = "llm", env = "LLM_BASE_URL" }
 # The agent's `email` command sends to the app owner's account email.
 email = { type = "email", env = "EMAIL_URL" }
 
+# The session database in the cloud, migrated before the app starts. Locally
+# `just serve` runs `obelisknet-local sql`, which serves the same migrations.
+[cloud.integrations.db]
+type = "sql"
+env = "DATABASE_URL"
+migrations = { dir = "migrations" }
+
 # The agent's `browser` command. Two 128 MiB sessions fit the 512 MiB Machine.
 [cloud.integrations.browser]
 type = "browser"
@@ -45,6 +52,7 @@ OBELISK_API_URL = { type = "internal", source = "api-url" }
 AGENT_MODELS = { optional = true }
 EXAMPLES_URL = { optional = true }
 BROWSER_URL = { optional = true }
+DATABASE_URL = {}
 EMAIL_URL = { optional = true }
 LLM_BASE_URL = {}
 OBELISK_UI_URL = { type = "internal", source = "webui-url" }
@@ -69,6 +77,13 @@ url_prefix = "${EMAIL_URL:-http://email-disabled.invalid}"
 url_regex_suffix = "/emails$"
 methods = ["POST"]
 
+# Session database (db_append, llm_chat history reads, program_chat and ui-api
+# transcript reads):
+[[outbound_http.allowed_host]]
+url_prefix = "${DATABASE_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v2/pipeline$"
+
 # Agent's own instance. These mirror the components' declarations in
 # deployment.toml one-for-one rather than being consolidated into one
 # broader grant; both this and the component's url_regex_suffix apply to
@@ -91,14 +106,6 @@ replace_in = ["headers"]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["POST"]
 url_regex_suffix = "/v1/executions$"
-secrets = ["OBELISK_API_TOKEN"]
-replace_in = ["headers"]
-
-# llm_chat: history reconstruction from prior LLM executions.
-[[outbound_http.allowed_host]]
-url_prefix = "${OBELISK_API_URL}"
-methods = ["POST"]
-url_regex_suffix = "/v1/executions/events/batch$"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
 
@@ -167,7 +174,8 @@ methods = ["GET"]
 url_regex_suffix = "/v1/executions|/v1/deployments|/v1/info|/v1/files/"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
-# ui-api watch stream: followed statuses of the open and listed runs.
+# ui-api watch stream (followed statuses of the open and listed runs) and
+# program_chat session listing.
 [[outbound_http.allowed_host]]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["POST"]

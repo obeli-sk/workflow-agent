@@ -1,11 +1,13 @@
 // Unit tests for the peer-session chat program (activity/chat.js). fetch is
-// stubbed with a canned route table so no network is involved; assertions cover
-// catalog rendering, run listing/projection, send's offer lookup, create, and
-// usage errors.
+// stubbed with a canned route table so no network is involved; session reads
+// run against an in-memory session database (shared/sql-fixture.js).
+// Assertions cover catalog rendering, run listing/projection, send's offer
+// lookup, create, and usage errors.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import chat from "../../../src/activity/chat.js";
+import { sessionDatabase } from "../shared/sql-fixture.js";
 
 const RUN_ID = "E_run0000000000000000000000001";
 const OFFER_ID = RUN_ID + ".01Joffer";
@@ -22,10 +24,11 @@ async function run(args, routes = [], stdin = "", env = {}) {
     const table = routes.map(([method, match, respond]) => ({ method, match, respond }));
     const originalFetch = globalThis.fetch;
     const originalEnv = {};
-    for (const key of ["OBELISK_API_URL", "OBELISK_API_TOKEN", "AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY"]) {
+    for (const key of ["OBELISK_API_URL", "OBELISK_API_TOKEN", "AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY", "DATABASE_URL"]) {
         originalEnv[key] = process.env[key];
     }
     process.env.OBELISK_API_URL = "http://127.0.0.1:5005";
+    process.env.DATABASE_URL = "http://127.0.0.1:9198";
     process.env.OBELISK_API_TOKEN = "test-token";
     process.env.AGENT_MODELS = '[{"id":"fake","label":"Fake","api_type":"openai-chat-completions"}]';
     for (const [key, value] of Object.entries(env)) {
@@ -55,43 +58,26 @@ async function run(args, routes = [], stdin = "", env = {}) {
     }
 }
 
-// One GET /responses row; the record-output stub's result hides three levels
-// deep (see webhook/lib/responses.js).
-function sessionEvent(value) {
-    return {
-        event: {
-            created_at: "2026-08-25T00:00:00Z",
-            event: {
-                join_set_id: "n:session-events",
-                event: {
-                    type: "child_execution_finished",
-                    result: { ok: { value } },
-                },
-            },
-        },
-    };
+// Routes the session database to `db`.
+function database(db) {
+    return ["POST", "/v2/pipeline", (url, init) => jsonResponse(200, db.pipeline(init.body))];
 }
 
-// session-events payload: record-output batches events, so each row's
-// payload is a list. Every element here becomes its own single-event row
-// (oldest-first), matching the pre-batching test shapes exactly; batching
-// itself (several events sharing one row) gets its own dedicated tests.
-function responsesPayload(values, scanCursor = values.length, maxCursor = scanCursor) {
-    return {
-        responses: values.map((value) => sessionEvent([value])),
-        scan_cursor: scanCursor,
-        max_cursor: maxCursor,
-    };
+// The session database holding RUN_ID with `values` as its events, oldest
+// first.
+function events(values) {
+    const db = sessionDatabase();
+    db.append(RUN_ID, values);
+    return database(db);
 }
 
-// session-name payload: this join set is never batched (renames publish
-// through their own single-event stub), so each row's payload stays scalar.
-function sessionNamePayload(values, scanCursor = values.length, maxCursor = scanCursor) {
-    return {
-        responses: values.map(sessionEvent),
-        scan_cursor: scanCursor,
-        max_cursor: maxCursor,
-    };
+// The status batch answer: `body` for every requested execution, or none
+// exists when null.
+function status(body) {
+    return ["POST", "/v1/executions/status/batch", (url, init) => {
+        const ids = JSON.parse(init.body).execution_ids;
+        return jsonResponse(200, body ? ids.map((id) => ({ execution_id: id, ...body })) : []);
+    }];
 }
 
 test("models lists id, label, api type", async () => {
@@ -120,81 +106,58 @@ test("models reports an unusable catalog on stderr", async () => {
     assert.match(missing.result.stderr, /AGENT_MODELS is not configured/);
 });
 
-test("list queries sessions with derived included and renders rows", async () => {
+test("list reads sessions and statuses and renders rows", async () => {
+    const db = sessionDatabase();
+    db.append(RUN_ID, [
+        { session_started: { protocol_version: 13, prompt: "do things", backend: "fake", effort: "low", system_prompt: "s" } },
+        { session_renamed: { name: "my-slug" } },
+        { agent_status: { working: true, turn_index: 0 } },
+    ], "2026-08-25T01:02:03.000Z");
     const { result, calls } = await run(["list"], [
-        ["GET", "join_set=n%3Asession-name", () => jsonResponse(200, sessionNamePayload([
-            { name: "my-slug" },
-        ]))],
-        ["GET", "/v1/executions?", (url) => {
-            assert.ok(url.includes("show_derived=true"));
-            assert.ok(url.includes("length=20"));
-            assert.ok(url.includes("ffqn_prefix=obelisk-agent%3Aworkflow%2Fworkflow.run-cancellable"));
-            return jsonResponse(200, [{
-                execution_id: RUN_ID,
-                created_at: "2026-08-25T01:02:03Z",
-                pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-            }]);
-        }],
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
-            { agent_status: { working: true, turn_index: 0 } },
-        ]))],
-        ["GET", `/executions/${RUN_ID}/events`, () => jsonResponse(200, {
-            events: [{ event: { created: { params: ["do things", "fake", null, "low"] } } }],
-        })],
+        database(db),
+        status({ pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" } }),
     ]);
     assert.equal(result.exit_code, 0);
     // Parked on the user join set while working: listed as working.
     assert.match(result.stdout, new RegExp(`${RUN_ID}.*blocked_by_join_set/working.*my-slug.*do things`));
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 2);
 });
 
 test("list ignores a stale working flag from an older turn", async () => {
     const { result } = await run(["list"], [
-        ["GET", "join_set=n%3Asession-name", () => jsonResponse(200, sessionNamePayload([]))],
-        ["GET", "ffqn_prefix=obelisk-agent%3Aworkflow%2Fworkflow.run-cancellable", () => jsonResponse(200, [{
-            execution_id: RUN_ID,
-            created_at: "2026-08-25T01:02:03Z",
-            pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        }])],
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
+        events([
             // Oldest-first: the model worked during turn 0, then parked.
             { agent_status: { working: true, turn_index: 0 } },
             { agent_status: { working: false, turn_index: 0 } },
-        ]))],
+        ]),
+        status({ pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" } }),
     ]);
     assert.equal(result.exit_code, 0);
     assert.ok(!result.stdout.includes("/working"), result.stdout);
 });
 
-test("names come off the dedicated session-name join set", async () => {
-    const { result } = await run(["list"], [
-        ["GET", "join_set=n%3Asession-name", (url) => {
-            // Newest-first filtered page: one response is enough. The page
-            // comes back oldest-to-newest even in the older direction.
-            assert.ok(url.includes("direction=older"));
-            assert.ok(url.includes("length=1"));
-            return jsonResponse(200, sessionNamePayload([{ name: "dedicated-slug" }]));
-        }],
-        ["GET", "ffqn_prefix=obelisk-agent%3Aworkflow%2Fworkflow.run-cancellable", () => jsonResponse(200, [{
-            execution_id: RUN_ID,
-            created_at: "2026-08-25T01:02:03Z",
-            pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        }])],
+test("list shows a session whose execution is gone as archived", async () => {
+    const { result } = await run(["list", "--json"], [
+        events([{ session_renamed: { name: "old-work" } }]),
+        status(null),
     ]);
     assert.equal(result.exit_code, 0);
-    assert.match(result.stdout, /dedicated-slug/);
+    const [row] = JSON.parse(result.stdout);
+    assert.equal(row.id, RUN_ID);
+    assert.equal(row.status, "archived");
+    assert.equal(row.name, "old-work");
 });
 
 test("state emits one JSON line with offer, backend, and name", async () => {
-    const { result, calls } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, {
+    const { result } = await run(["state", RUN_ID], [
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { input_offered: { execution_id: OFFER_ID, turn_index: 1 } },
             { session_started: { protocol_version: 6, prompt: "p", backend: "fake", effort: "", system_prompt: "big" } },
             { session_renamed: { name: "renamed-slug" } },
-        ]))],
+        ]),
     ]);
     assert.equal(result.exit_code, 0);
     const state = JSON.parse(result.stdout);
@@ -206,48 +169,21 @@ test("state emits one JSON line with offer, backend, and name", async () => {
     assert.equal(state.turn_index, 2);
     assert.equal(state.last_reply, null);
     assert.ok(!result.stdout.includes("big"), "system prompt must not leak through state");
-    const responseCalls = calls.filter(({ url }) => url.includes("/responses"));
-    assert.ok(responseCalls.length > 0);
-    assert.ok(responseCalls.every(({ url }) => url.includes("join_set=n%3A")));
-});
-
-test("state does not crash on rows recorded before record-output started batching", async () => {
-    // Regression: rows written before the protocol bump still hold a lone
-    // event object, not a list. A for-of straight over that value threw
-    // TypeError (not iterable), so any session with pre-existing history
-    // broke `chat list`/`chat state` outright.
-    const { result } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, {
-            pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, {
-            responses: [
-                sessionEvent({ input_offered: { execution_id: OFFER_ID, turn_index: 1 } }),
-                sessionEvent({ session_started: { protocol_version: 9, prompt: "p", backend: "fake", effort: "", system_prompt: "old" } }),
-            ],
-            scan_cursor: 2,
-            max_cursor: 2,
-        })],
-    ]);
-    assert.equal(result.exit_code, 0);
-    const state = JSON.parse(result.stdout);
-    assert.equal(state.pending_offer_id, OFFER_ID);
-    assert.equal(state.backend, "fake");
 });
 
 test("state counts a mid-flight model turn as its own index", async () => {
     const { result } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { agent_status: { working: true, turn_index: 3 } },
             { assistant_reply: { content_json: JSON.stringify([
                 { type: "text", text: "running..." }, { type: "tool_use", id: "t", name: "bash", input: {} },
             ]), turn_index: 3, turn_complete: false } },
             { tool_result: { id: "t", output: { ok: { output: [{ stdout: "" }], exit_code: 0 } }, turn_index: 3 } },
             { input_offered: { execution_id: OFFER_ID, turn_index: 3 } },
-        ]))],
+        ]),
     ]);
     const state = JSON.parse(result.stdout);
     assert.equal(state.working, true);
@@ -259,15 +195,15 @@ test("state reports the next turn after shell-only exchanges", async () => {
     // Mirrors a session driven purely by `$ composer` commands: no working
     // flag since startup, two completed shell turns, offer armed for turn 1.
     const { result } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { agent_status: { working: false, turn_index: 0 } },
             { shell_output: { id: "s1", script: "pwd", result: { output: [{ stdout: "/w\n" }], exit_code: 0 }, turn_index: 0, turn_complete: true } },
             { shell_output: { id: "s2", script: "ls", result: { output: [], exit_code: 0 }, turn_index: 1, turn_complete: true } },
             { input_offered: { execution_id: OFFER_ID, turn_index: 1 } },
-        ]))],
+        ]),
     ]);
     const state = JSON.parse(result.stdout);
     assert.equal(state.state, "shell-only");
@@ -285,15 +221,15 @@ test("a composer command after the reply supersedes turn complete", async () => 
         },
     });
     const { result } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { agent_status: { working: false, turn_index: 1 } },
             reply(1),
             { input_offered: { execution_id: OFFER_ID, turn_index: 2 } },
             { shell_output: { id: "s3", script: "pwd", result: { output: [], exit_code: 0 }, turn_index: 2, turn_complete: true } },
-        ]))],
+        ]),
     ]);
     const state = JSON.parse(result.stdout);
     assert.equal(state.state, "shell-only");
@@ -311,13 +247,13 @@ test("state points at the newest finished assistant message", async () => {
         },
     });
     const { result } = await run(["state", RUN_ID], [
-        ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        status({ pending_state: { status: "finished" } }),
+        events([
             reply("final answer v1", 1, true),
             // A mid-step tool-call reply does not hide the newer final answer.
             reply("working on it", 3, false),
             reply("final answer v2", 3, true),
-        ]))],
+        ]),
     ]);
     const state = JSON.parse(result.stdout);
     assert.deepEqual(state.last_reply, { turn: 3 });
@@ -325,8 +261,8 @@ test("state points at the newest finished assistant message", async () => {
 
 test("read renders turns and --system gates the system prompt", async () => {
     const routes = [
-        ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        status({ pending_state: { status: "finished" } }),
+        events([
             { user_message: { id: "m1", text: "hello there", turn_index: 0, sender: { kind: "user", execution_id: null, name: null } } },
             { assistant_reply: { content_json: JSON.stringify([
                 { type: "text", text: "let me check" },
@@ -339,7 +275,7 @@ test("read renders turns and --system gates the system prompt", async () => {
                 { type: "text", text: "done" },
             ]), turn_index: 0, duration_milliseconds: 4, turn_complete: true } },
             { session_started: { protocol_version: 6, prompt: "p", backend: "fake", effort: "high", system_prompt: "SECRET-SYSTEM" } },
-        ]))],
+        ]),
     ];
     const plain = await run(["read", RUN_ID], routes);
     assert.equal(plain.result.exit_code, 0);
@@ -365,8 +301,8 @@ test("read --tail keeps only the last turns", async () => {
         values.push({ user_message: { id: "u" + turn, text: "msg " + turn, turn_index: turn } });
     }
     const { result } = await run(["read", RUN_ID, "--tail", "1"], [
-        ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload(values))],
+        status({ pending_state: { status: "finished" } }),
+        events(values),
     ]);
     assert.ok(result.stdout.includes("msg 2"));
     assert.ok(!result.stdout.includes("msg 1"));
@@ -381,13 +317,13 @@ test("read --turn prints just that turn's events", async () => {
         },
     });
     const routes = [
-        ["GET", "/status", () => jsonResponse(200, { pending_state: { status: "finished" } })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        status({ pending_state: { status: "finished" } }),
+        events([
             reply("the final message", 4, true),
             { user_message: { id: "u4", text: "question four", turn_index: 4, sender: { kind: "user", execution_id: null, name: null } } },
             reply("earlier message", 2, true),
             { user_message: { id: "u2", text: "question two", turn_index: 2, sender: { kind: "user", execution_id: null, name: null } } },
-        ]))],
+        ]),
     ];
     const { result } = await run(["read", RUN_ID, "--turn", "4"], routes);
     assert.equal(result.exit_code, 0);
@@ -403,10 +339,10 @@ test("read --turn prints just that turn's events", async () => {
 
 test("read --final prints just the finished reply, not the transcript", async () => {
     const routes = [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { agent_status: { working: false, turn_index: 1 } },
             { user_message: { id: "u1", text: "how do I deploy?", turn_index: 1 } },
             { assistant_reply: {
@@ -414,7 +350,7 @@ test("read --final prints just the finished reply, not the transcript", async ()
                 turn_index: 1, turn_complete: true,
             } },
             { input_offered: { execution_id: OFFER_ID, turn_index: 2 } },
-        ]))],
+        ]),
     ];
     const plain = await run(["read", RUN_ID, "--final"], routes);
     assert.equal(plain.result.exit_code, 0);
@@ -430,14 +366,14 @@ test("read --final prints just the finished reply, not the transcript", async ()
 
 test("read --final reports the step-limit reason as an error", async () => {
     const { result } = await run(["read", RUN_ID, "--final"], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "n:user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { agent_status: { working: false, turn_index: 6 } },
             { agent_error: { id: "step-limit-6", text: "exceeded MAX_STEPS=25", turn_index: 6 } },
             { input_offered: { execution_id: OFFER_ID, turn_index: 6 } },
-        ]))],
+        ]),
     ]);
     assert.equal(result.exit_code, 0);
     assert.equal(result.stdout, "exceeded MAX_STEPS=25\n");
@@ -445,10 +381,10 @@ test("read --final reports the step-limit reason as an error", async () => {
 
 test("read --final reports an execution failure with its kind", async () => {
     const { result } = await run(["read", RUN_ID, "--final", "--json"], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "finished", result_kind: { err: { execution_failure: "timed_out" } } },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([]))],
+        }),
+        events([]),
     ]);
     const outcome = JSON.parse(result.stdout);
     assert.equal(outcome.state, "failed");
@@ -458,12 +394,12 @@ test("read --final reports an execution failure with its kind", async () => {
 
 test("read --final reports the pending ask-user question", async () => {
     const { result } = await run(["read", RUN_ID, "--final"], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "blocked_by_join_set", join_set_id: "o:1-ask-user" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([
+        }),
+        events([
             { human_input_requested: { question: "which region?", turn_index: 2 } },
-        ]))],
+        ]),
     ]);
     assert.equal(result.exit_code, 0);
     assert.equal(result.stdout, "which region?\n");
@@ -471,10 +407,10 @@ test("read --final reports the pending ask-user question", async () => {
 
 test("read --final says so when nothing final has happened yet", async () => {
     const { result } = await run(["read", RUN_ID, "--final"], [
-        ["GET", "/status", () => jsonResponse(200, {
+        status({
             pending_state: { status: "running" },
-        })],
-        ["GET", "/responses", () => jsonResponse(200, responsesPayload([]))],
+        }),
+        events([]),
     ]);
     assert.equal(result.exit_code, 0);
     assert.match(result.stdout, /no final result yet.*working/);
@@ -494,9 +430,9 @@ test("read --final rejects combination with --tail/--turn/--system", async () =>
 
 test("send looks up the open offer and stubs a prompt", async () => {
     const { result, calls } = await run(["send", RUN_ID, "please", "check"], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
+        events([
             { input_offered: { execution_id: OFFER_ID, turn_index: 2 } },
-        ]))],
+        ]),
         ["PUT", "/stub", (url, init) => {
             const body = JSON.parse(init.body);
             assert.deepEqual(body.ok.prompt.text, "please check");
@@ -513,12 +449,12 @@ test("send looks up the open offer and stubs a prompt", async () => {
 
 test("send fails clearly when no offer is outstanding", async () => {
     const { result, calls } = await run(["send", RUN_ID, "hi"], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([]))],
+        events([]),
     ]);
     assert.equal(result.exit_code, 1);
     assert.match(result.stderr, /no open input offer/);
     // One probe per attempt, no PUTs.
-    assert.equal(calls.filter((c) => c.method === "GET").length, 4);
+    assert.equal(calls.filter((c) => c.url.endsWith("/v2/pipeline")).length, 4);
     assert.equal(calls.filter((c) => c.method === "PUT").length, 0);
 });
 
@@ -526,9 +462,11 @@ test("send retries once when the offer went stale mid-send", async () => {
     let probes = 0;
     const offers = [[OFFER_ID + ".old"], [OFFER_ID]];
     const { result, calls } = await run(["send", RUN_ID, "hi"], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload(
-            offers[Math.min(probes++, 1)].map((id) => ({ input_offered: { execution_id: id, turn_index: 0 } })),
-        ))],
+        ["POST", "/v2/pipeline", (url, init) => {
+            const db = sessionDatabase();
+            db.append(RUN_ID, offers[Math.min(probes++, 1)].map((id) => ({ input_offered: { execution_id: id, turn_index: 0 } })));
+            return jsonResponse(200, db.pipeline(init.body));
+        }],
         ["PUT", "/stub", () => jsonResponse(409, "conflict")],
     ]);
     // Both attempts raced stale offers; the final error names the last one.
@@ -541,12 +479,12 @@ test("send retries once when the offer went stale mid-send", async () => {
 test("interrupt arms the live script offer", async () => {
     const OFFER = RUN_ID + ".o:7_1";
     const { result, calls } = await run(["interrupt", RUN_ID], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
+        events([
             // Oldest first; the started event outranks any older completion.
             { shell_output: { id: "shell-0", script: "ls", result: { output: [], exit_code: 0 } } },
             { agent_status: { working: true, turn_index: 1 } },
             { shell_started: { id: "shell-live", offer_id: OFFER, turn_index: 1 } },
-        ]))],
+        ]),
         ["PUT", "/stub", (url, init) => {
             assert.equal(JSON.parse(init.body).ok, "peer-interrupt");
             return jsonResponse(200, {});
@@ -558,39 +496,13 @@ test("interrupt arms the live script offer", async () => {
     assert.ok(put.url.includes(`/executions/${encodeURIComponent(OFFER)}/stub`));
 });
 
-test("interrupt finds a live offer batched together with an older event", async () => {
-    // record-output batches events sharing one row; the row's internal order
-    // must survive pickLiveInterruptOffer's flatten-then-reverse newest-first
-    // scan, or a live shell_started could get shadowed by an older shell_output.
-    const OFFER = RUN_ID + ".o:9_1";
-    const { result } = await run(["interrupt", RUN_ID], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, {
-            responses: [
-                sessionEvent([{ shell_output: { id: "shell-0", script: "ls", result: { output: [], exit_code: 0 } } }]),
-                sessionEvent([
-                    { agent_status: { working: true, turn_index: 1 } },
-                    { shell_started: { id: "shell-live", offer_id: OFFER, turn_index: 1 } },
-                ]),
-            ],
-            scan_cursor: 2,
-            max_cursor: 2,
-        })],
-        ["PUT", "/stub", (url, init) => {
-            assert.equal(JSON.parse(init.body).ok, "peer-interrupt");
-            return jsonResponse(200, {});
-        }],
-    ]);
-    assert.equal(result.exit_code, 0);
-    assert.match(result.stdout, new RegExp(`interrupt sent to ${RUN_ID} \\(offer ${OFFER}\\)`));
-});
-
 test("interrupt refuses when the newest script already finished or none ran", async () => {
     // Newest event is a completion: nothing is running.
     let { result, calls } = await run(["interrupt", RUN_ID], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
+        events([
             { shell_started: { id: "shell-1", offer_id: RUN_ID + ".o:7_1", turn_index: 0 } },
             { tool_result: { id: "bash_x", output: { ok: { output: [], exit_code: 0 } }, turn_index: 0, duration_milliseconds: 5 } },
-        ]))],
+        ]),
     ]);
     assert.equal(result.exit_code, 1);
     assert.match(result.stderr, /no running script found/);
@@ -598,9 +510,9 @@ test("interrupt refuses when the newest script already finished or none ran", as
 
     // A stale offer (the script finished between lookup and write) reads clearly.
     ({ result } = await run(["interrupt", RUN_ID], [
-        ["GET", `/executions/${RUN_ID}/responses`, () => jsonResponse(200, responsesPayload([
+        events([
             { shell_started: { id: "shell-2", offer_id: RUN_ID + ".o:8_1", turn_index: 0 } },
-        ]))],
+        ]),
         ["PUT", "/stub", () => jsonResponse(409, "conflict")],
     ]));
     assert.equal(result.exit_code, 1);

@@ -27,10 +27,9 @@ run_detail() {
 }
 
 # Waits for SESSION_ID to publish a fresh input offer. run_shell_turn's own
-# completion only proves the shell's record-output stub is written (visible
-# to any reader the instant record_output_stub self-answers it, ahead of the
-# workflow's own await-next) - not that the workflow has actually finished
-# advancing and parked on its new turn's join set. Swapping the deployment
+# completion only proves the shell's events are in the session database - not
+# that the workflow has actually finished advancing and parked on its new
+# turn's join set. Swapping the deployment
 # before that settles can preempt the workflow mid-flush, which is not a
 # clean, replayable state under any backend. Callers that need to know the
 # session is truly idle (e.g. before a live backend swap) must wait here too.
@@ -38,19 +37,13 @@ wait_for_input_offer() {
     e2e_wait_offer "$SESSION_ID"
 }
 
-# Finds the record-output stub with the shell id's shell_output (records batch events).
+# Finds the shell id's shell_output in the session projection; sets NOTIFICATION
+# to it and SESSION_EXECUTIONS to the session's execution list.
 shell_notification() {
-    local shell_id="$1" record_id candidate
+    local shell_id="$1"
     SESSION_EXECUTIONS="$("$OBELISK" execution list -j --api-url "$E2E_API_URL" -e "$SESSION_ID" --show-derived --limit 100)" || return 1
-    while IFS= read -r record_id; do
-        if [[ -n "$record_id" ]] \
-            && candidate="$("$OBELISK" execution result -j --api-url "$E2E_API_URL" "$record_id" 2>/dev/null)" \
-            && node -e "const list=JSON.parse(require('fs').readFileSync(0,'utf8'))?.ok??[]; const r=list.find((e)=>e?.shell_output)?.shell_output; process.exit(r?.id===process.argv[1]?0:1)" "$shell_id" <<<"$candidate" 2>/dev/null; then
-            NOTIFICATION="$candidate"
-            return 0
-        fi
-    done < <(node test/e2e-json.js execution-ids "obelisk-agent:stub/stub.record-output" <<<"$SESSION_EXECUTIONS")
-    return 1
+    PROJECTION="$(run_detail "$SESSION_ID")" || return 1
+    NOTIFICATION="$(node test/e2e-json.js shell-event "$shell_id" <<<"$PROJECTION" 2>/dev/null)"
 }
 
 # Runs SCRIPT as a direct shell turn on the next offer; its stdout lands in SHELL_STDOUT.
@@ -115,19 +108,14 @@ SESSION_ID="$("$OBELISK" generate execution-id)"
 
 e2e_take_offer "$SESSION_ID" >/dev/null
 INJECTION_ID="$E2E_OFFER"
-RESPONSE_CURSOR="$(node test/e2e-json.js response-cursor <<<"$PROJECTION")"
+EVENT_CURSOR="$(node test/e2e-json.js event-cursor <<<"$PROJECTION")"
 
 curl --fail --silent --show-error \
     -H 'content-type: application/json' \
     -d "{\"offer_id\":\"$INJECTION_ID\",\"input\":{\"shell\":{\"id\":\"shell-e2e-1\",\"script\":\"which curl && curl --version\",\"stdin\":\"\"}}}" \
     "http://127.0.0.1:${UI_PORT}/api/input/$SESSION_ID" >/dev/null
 
-# The session batches several events (session_started, input_offered,
-# shell_output, ...) into each `record-output` stub, so we cannot pick the
-# shell turn's notification by list order: the next turn's input_offered
-# record often lands first (or bundled alongside a later batch). Poll until
-# the specific `shell_output` record for shell-e2e-1 is present, matching
-# each record-output result in turn.
+# Poll until the shell_output for shell-e2e-1 is in the session projection.
 shell_session_done() {
     shell_notification shell-e2e-1 \
         && node test/e2e-json.js check-shell-session <<<"$SESSION_EXECUTIONS"
@@ -136,10 +124,11 @@ e2e_wait_until shell_session_done \
     || { echo "shell turn did not complete correctly: $SESSION_EXECUTIONS" >&2; exit 1; }
 node test/e2e-json.js check-shell-notification <<<"$NOTIFICATION"
 
-# The next input_offer is published after the record-output stub, so poll until it settles.
+# The next input_offer is appended after the shell output, so poll until it settles.
+# Reading from the cursor taken before the turn returns only the turn's events.
 shell_projection() {
     SHELL_PROJECTION="$(curl --fail --silent \
-        "http://127.0.0.1:${UI_PORT}/api/runs/$SESSION_ID?workflow_id=$SESSION_ID&response_cursor=$RESPONSE_CURSOR")" \
+        "http://127.0.0.1:${UI_PORT}/api/runs/$SESSION_ID?workflow_id=$SESSION_ID&event_cursor=$EVENT_CURSOR")" \
         && node test/e2e-json.js check-shell-projection <<<"$SHELL_PROJECTION" 2>/dev/null
 }
 e2e_wait_until shell_projection \
@@ -196,7 +185,7 @@ NAMED_SESSION_ID="$("$OBELISK" generate execution-id)"
     '["", null, null, null, "e2e-rename-check", null]'
 e2e_wait_until projection_named "$NAMED_SESSION_ID" e2e-rename-check \
     || { echo "session did not report its initial name: $PROJECTION" >&2; exit 1; }
-echo ">>> rename E2E PASS: the session-name join set published the at-creation name"
+echo ">>> rename E2E PASS: the session database holds the at-creation name"
 "$OBELISK" execution cancel --api-url "$E2E_API_URL" "$NAMED_SESSION_ID" >/dev/null || true
 
 echo ">>> exercising 'chat create' (self-referential child submit)"

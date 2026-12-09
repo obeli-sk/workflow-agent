@@ -34,15 +34,13 @@ test("statuses are reduced to id, status and max_version", () => {
         max_version: 7,
     }]);
     assert.equal(
-        translate("statuses", { event: "statuses", data }),
+        translate({ event: "statuses", data }),
         "event: statuses\ndata: [{\"id\":\"E_1\",\"status\":\"locked\",\"max_version\":7}]\n\n",
     );
 });
 
-test("only non-empty response pages signal the run", () => {
-    assert.equal(translate("run", { event: "responses", data: "{\"responses\":[{}]}" }), "event: run\ndata: {}\n\n");
-    assert.equal(translate("run", { event: "responses", data: "{\"responses\":[]}" }), ": heartbeat\n\n");
-    assert.equal(translate("run", { event: "other", data: "{}" }), ": heartbeat\n\n");
+test("other upstream events become heartbeats", () => {
+    assert.equal(translate({ event: "other", data: "{}" }), ": heartbeat\n\n");
 });
 
 test("watched ids put the open run first and drop duplicates", () => {

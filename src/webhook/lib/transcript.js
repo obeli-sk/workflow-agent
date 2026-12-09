@@ -1,130 +1,95 @@
-// Walk the session notification stream into the transcript and live UI state.
+// Fold a session's events from the database into the transcript and live UI state.
 
-import { getExecutionResponses, getLatestExecutionResponses } from "./obelisk-api.js";
+import { query } from "../../shared/hrana.js";
 import {
-    emptyMarkers,
     projectLatestWindow,
     sessionEventEndsTurn,
-    sessionEventList,
-    sessionEventValue,
 } from "../../shared/session-state.js";
 
-const SESSION_EVENTS_JOIN_SET = "n:session-events";
-const SESSION_NAME_JOIN_SET = "n:session-name";
+// Events per session the sidebar scans for the working flag and terminal markers.
+const LATEST_WINDOW = 50;
 
-export async function loadResponses(execId, startCursor = 0) {
-    const replies = [];
-    const toolResults = [];
-    const userMessages = [];
-    const shellEvents = [];
-    const turnStarts = [];
-    const shellStarts = [];
-    const humanInputEvents = [];
-    const agentErrors = [];
-    let sessionStarted;
-    let inputOffer;
-    let agentWorking;
-    let sessionName = null;
-    let cursor = startCursor;
-    let including = startCursor === 0;
-    while (true) {
-        let payload;
-        try {
-            payload = await getExecutionResponses(execId, SESSION_EVENTS_JOIN_SET, cursor, including, 200);
-        } catch (_) { break; }
-        const responses = payload.responses || [];
-        for (const r of responses) {
-            // record-output now batches several events into one response
-            // (older rows still hold a lone event; sessionEventList
-            // normalizes both to a list). Each element is applied in order,
-            // same as separate rows.
-            for (const value of sessionEventList(r)) {
-                const projection = {
-                    replies,
-                    toolResults,
-                    userMessages,
-                    shellEvents,
-                    turnStarts,
-                    shellStarts,
-                    humanInputEvents,
-                    agentErrors,
-                    sessionStarted,
-                    inputOffer,
-                    agentWorking,
-                    sessionName,
-                };
-                appendSessionEvent(projection, value, r);
-                inputOffer = projection.inputOffer;
-                agentWorking = projection.agentWorking;
-                sessionStarted = projection.sessionStarted;
-                sessionName = projection.sessionName;
-            }
-        }
-        const next = payload.scan_cursor;
-        if (typeof next !== "number" || next <= cursor) break;
-        cursor = next;
-        including = false;
-        if (typeof payload.max_cursor === "number" && cursor >= payload.max_cursor) break;
+// The session's events from `fromSeq` on, folded into transcript deltas the
+// SPA merges; `cursor` is where the next read starts. The same read also
+// covers the latest window of events, so the working flag and terminal
+// markers are right even when the delta is empty. `exists` is false when the
+// session has no row (not started yet, or an unknown id).
+export async function loadTranscript(sessionId, fromSeq = 0) {
+    const rows = await query(
+        `SELECT s.name, s.created_at AS session_created_at, e.seq, e.payload, e.created_at
+        FROM sessions s LEFT JOIN events e ON e.session_id = s.id AND e.seq >= min(:from,
+            (SELECT coalesce(max(seq), 0) FROM events WHERE session_id = :id) - :window + 1)
+        WHERE s.id = :id ORDER BY e.seq`,
+        { id: sessionId, from: fromSeq, window: LATEST_WINDOW },
+    );
+    const target = {
+        replies: [],
+        toolResults: [],
+        userMessages: [],
+        shellEvents: [],
+        turnStarts: [],
+        shellStarts: [],
+        humanInputEvents: [],
+        agentErrors: [],
+        sessionStarted: undefined,
+        inputOffer: undefined,
+        agentWorking: undefined,
+    };
+    const window = [];
+    let cursor = fromSeq;
+    for (const row of rows) {
+        if (row.payload === null) continue;
+        const event = JSON.parse(row.payload);
+        window.push(event);
+        const seq = Number(row.seq);
+        if (seq < fromSeq) continue;
+        appendSessionEvent(target, event, row.created_at);
+        cursor = Math.max(cursor, seq + 1);
     }
-    // Renames live on their own join set now; the stream scan only catches
-    // pre-protocol-7 sessions.
-    sessionName = (await loadLatestSessionName(execId)) ?? sessionName;
+    const scan = projectLatestWindow(window.slice(-LATEST_WINDOW));
     return {
-        replies,
-        toolResults,
-        userMessages,
-        shellEvents,
-        turnStarts,
-        shellStarts,
-        humanInputEvents,
-        agentErrors,
-        sessionStarted,
-        inputOffer,
-        agentWorking,
-        sessionName,
+        ...target,
+        exists: rows.length > 0,
+        sessionName: rows[0]?.name ?? null,
+        sessionCreatedAt: rows[0]?.session_created_at ?? "",
+        working: scan.working === true,
+        markers: scan.markers,
         cursor,
     };
 }
 
-// The session's current slug, read straight off the dedicated `session-name`
-// join set; renames are rare, so the latest-window read covers it with one
-// response (the window is the newest entry, delivered oldest-first like every
-// /responses page).
-export async function loadLatestSessionName(execId) {
-    let payload;
-    try {
-        payload = await getLatestExecutionResponses(execId, SESSION_NAME_JOIN_SET, 1);
-    } catch (_) { return null; }
-    const value = sessionEventValue(payload.responses?.[0]);
-    // New renames carry their event directly ({name}); pre-protocol-7
-    // streams wrapped the variant ({session_renamed: {name}}).
-    if (typeof value?.name === "string") return value.name;
-    if (typeof value?.session_renamed?.name === "string") return value.session_renamed.name;
-    return null;
+// The newest sessions with name, working flag and terminal markers of each,
+// from the latest window of its events. The window covers recent history
+// only: exact for parked sessions (a parked session's last turn-ending event
+// is always near the stream head) and good enough for the sidebar otherwise.
+export async function listSessions(limit) {
+    const rows = await query(
+        `WITH recent AS (SELECT id, name, created_at FROM sessions ORDER BY created_at DESC, id DESC LIMIT :limit)
+        SELECT recent.id, recent.name, recent.created_at, latest.payload FROM recent
+        LEFT JOIN (
+            SELECT e.session_id, e.seq, e.payload,
+                row_number() OVER (PARTITION BY e.session_id ORDER BY e.seq DESC) AS n
+            FROM events e JOIN recent r ON e.session_id = r.id
+        ) latest ON latest.session_id = recent.id AND latest.n <= :window
+        ORDER BY recent.created_at DESC, recent.id DESC, latest.seq`,
+        { limit, window: LATEST_WINDOW },
+    );
+    const sessions = new Map();
+    for (const row of rows) {
+        if (!sessions.has(row.id)) {
+            sessions.set(row.id, { id: row.id, name: row.name ?? null, created_at: row.created_at, events: [] });
+        }
+        if (row.payload !== null) sessions.get(row.id).events.push(JSON.parse(row.payload));
+    }
+    return [...sessions.values()].map(({ id, name, created_at, events }) => {
+        const scan = projectLatestWindow(events);
+        return { id, name, created_at, working: scan.working === true, markers: scan.markers };
+    });
 }
 
-// Bounded latest-window scan for the live working flag plus the terminal
-// markers the state projection needs. The window covers recent history only:
-// exact for parked sessions (a parked session's last turn-ending event is
-// always near the stream head) and good enough for the sidebar otherwise.
-// projectLatestWindow's forward walk ends on the newest facts, so a session
-// parked after a `$` command reads its closing working=false instead of an
-// older model turn's stale true. Names are NOT looked for here: an agent-status
-// event newer than the rename would win the race and hide it (startup-named
-// sessions publish renamed before their first agent-status); they come from
-// loadLatestSessionName instead.
-export async function loadLatestAgentState(execId) {
-    let payload;
-    try { payload = await getLatestExecutionResponses(execId, SESSION_EVENTS_JOIN_SET, 50); }
-    catch (_) { return { working: false, name: null, markers: emptyMarkers() }; }
-    const scan = projectLatestWindow(payload.responses || []);
-    return { working: scan.working === true, name: null, markers: scan.markers };
-}
-
-function appendSessionEvent(target, event, response) {
+function appendSessionEvent(target, event, createdAt) {
     if (!event || typeof event !== "object") return;
     if (sessionEventEndsTurn(event)) target.inputOffer = null;
-    const createdAt = response.event?.created_at || "";
     if (event.session_started) {
         const started = event.session_started;
         target.sessionStarted = {
@@ -153,11 +118,6 @@ function appendSessionEvent(target, event, response) {
             offer_id: typeof started.offer_id === "string" ? started.offer_id : "",
             turn_index: Number.isInteger(started.turn_index) ? started.turn_index : null,
         });
-    } else if (event.session_renamed) {
-        // Legacy only: renames publish on their own join set now, so this
-        // just covers pre-protocol-7 streams.
-        const renamed = event.session_renamed;
-        target.sessionName = typeof renamed.name === "string" ? renamed.name : null;
     } else if (event.human_input_requested) {
         const requested = event.human_input_requested;
         target.humanInputEvents.push({
