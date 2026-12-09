@@ -62,6 +62,14 @@ test("discovery preserves configured wire adapters and aliases, and prefers adve
     });
 });
 
+test("discovery labels models by display_name (Anthropic-shaped) or name (OpenAI-shaped)", async () => {
+    await withEndpoint("[]", async () => response({ data: [
+        { id: "a/x", display_name: "X" }, { id: "default", name: "Y (default)" }, { id: "c/z" },
+    ] }), async () => {
+        assert.deepEqual((await loadModels()).models.map((m) => m.label), ["X", "Y (default)", "c/z"]);
+    });
+});
+
 test("a path in LLM_BASE_URL applies to discovery and model requests, before a model's own path", async () => {
     const urls = [];
     const configured = [{ id: "sonnet", wire_model: "anthropic/sonnet", api_type: "anthropic-messages", path: "/anthropic/v1" }];

@@ -293,7 +293,7 @@ const SHELL_HTML = `<!doctype html>
             <option value="xhigh">xhigh</option>
           </select>
           <select id="new-api" title="LLM API the endpoint speaks">
-            <option value="">api: default</option>
+            <option value="">pre-selected: default</option>
             <option value="openai-chat-completions">chat completions</option>
             <option value="openai-responses">responses</option>
             <option value="anthropic-messages">anthropic messages</option>
@@ -2173,7 +2173,7 @@ async function loadModels() {
       const option = document.querySelector('#new-api option[value=""]');
       const model = models.find((m) => m.id === sel.value);
       const api = model && document.querySelector('#new-api option[value="' + CSS.escape(model.api_type || '') + '"]');
-      if (option) option.textContent = 'api: ' + (api ? api.textContent : 'default');
+      if (option) option.textContent = 'pre-selected: ' + (api ? api.textContent : 'default');
     };
     sel.addEventListener('change', showDefaultApi);
     showDefaultApi();

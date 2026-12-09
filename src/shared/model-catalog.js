@@ -72,7 +72,7 @@ export async function loadModelCatalog() {
                         return {
                             ...prior,
                             id: prior?.id || model.id,
-                            label: model.display_name || prior?.label || model.id,
+                            label: model.display_name || model.name || prior?.label || model.id,
                             api_type: prior?.api_type || apis[0] || DEFAULT_API,
                             apis,
                             wire_model: model.id,
