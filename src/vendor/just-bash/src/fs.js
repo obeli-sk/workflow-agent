@@ -289,7 +289,8 @@ export class Vfs {
     // `Array<{name, kind: "dir"} | {name, kind: "file", digest, size}>` and is called
     // at most once per directory (only when something under it is actually
     // accessed); `read` returns the file's content and is called at most
-    // once per file, cached after.
+    // once per file, cached after. A provider with `localList: true` answers
+    // `list` without a fetch, so listings do not count against the fetch budget.
     registerWebMount(root, base, provider) {
         const normRoot = normalizePath(root, "/");
         this._ensureDir(dirname(normRoot));
@@ -349,7 +350,8 @@ export class Vfs {
         }
         const remote = this._webRemote(dir);
         if (!remote) return;
-        this._spendFetch("lists", dir);
+        // A provider answering listings from memory (`localList`) costs no budget.
+        if (!remote.mount.provider.localList) this._spendFetch("lists", dir);
         let entries = [];
         let ok = true;
         try {
@@ -485,7 +487,8 @@ export class Vfs {
         const node = this.lookup(dir);
         if (node && node.type === "file") throw new FsError(`Not a directory: ${path}`, "ENOTDIR");
         const isTreeDir = !!node && node.type === "dir";
-        const isWebDir = this.web.dirs.has(dir);
+        // isDir lists unexpanded web ancestors, so a cold deep path resolves too.
+        const isWebDir = this.web.dirs.has(dir) || (!isTreeDir && this.isDir(dir));
         if (!isTreeDir && !isWebDir) {
             throw new FsError(`No such file or directory: ${path}`, "ENOENT");
         }

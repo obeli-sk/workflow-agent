@@ -193,9 +193,9 @@ replace_in = ["headers"]
 pattern = "https://*.${OBELISK_CLOUD_APPS_DOMAIN:-obelisk.works}"
 methods = ["GET"]
 
-# Example repo tarballs for /workspace/examples mounts (obeli.sk unless overridden).
+# Example repo files for /workspace/examples mounts (obeli.sk unless overridden).
 [[outbound_http.allowed_host]]
-url_prefix = "${EXAMPLES_URL:-https://obeli.sk/docs}/"
+url_prefix = "${EXAMPLES_URL:-https://obeli.sk}/"
 methods = ["GET"]
 
 # LLM server

@@ -155,11 +155,11 @@ if [[ "$SHELL_STDOUT" != *"Network-backed mounts"* ]]; then
     echo "mount command did not print the expected header: $SHELL_STDOUT" >&2
     exit 1
 fi
-if [[ "$SHELL_STDOUT" != *"demo.tar.gz)"* ]]; then
+if [[ "$SHELL_STDOUT" != *"examples.json)"* ]]; then
     echo "mount command did not show the unresolved example before first access: $SHELL_STDOUT" >&2
     exit 1
 fi
-if [[ ! "$SHELL_STDOUT" =~ demo\.tar\.gz,\ commit\ [0-9a-f]{40} ]]; then
+if [[ ! "$SHELL_STDOUT" =~ obeli\.sk/examples/demo/[0-9a-f]{40} ]]; then
     echo "mount command did not show the resolved demo commit after first access: $SHELL_STDOUT" >&2
     exit 1
 fi

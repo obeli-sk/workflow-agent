@@ -1,5 +1,5 @@
-// Lazily-mounted remote directory tree (an example repo published as a
-// tarball next to the Obelisk docs), surfaced as an ordinary VFS folder via
+// Lazily-mounted remote directory tree (an example repo whose text files the
+// website publishes per commit), surfaced as an ordinary VFS folder via
 // `fs.registerWebMount` (src/vendor/just-bash/src/fs.js). One deployed
 // activity backs every mount (uniform stateless-transport signature):
 //
@@ -9,69 +9,137 @@
 // not baked into the activity, so a session can mount as many examples as its
 // APPS_JSON registry lists:
 //
-//   "resolve" -> params {name}, result the commit the published tarball was
-//             cut from (a plain string result).
-//   "list" -> params {name, commit, path: remotePath}, result a JSON
-//             array of {name, type: "file"|"dir", sha, size} entries.
-//   "read" -> params {name, commit, path: remotePath}, result the file's
-//             text (not JSON - a plain string result).
+//   "tree" -> params {name}, result JSON {commit, entries}: the commit the
+//             Obelisk version publishes and every file in it, as
+//             {path, size} or {path, link} for symlinks.
+//   "read" -> params {name, commit, path}, result the file's text (not
+//             JSON - a plain string result); `path` is a published file.
 //
-// The website can republish an example mid-session. The first `list`/`read`
-// call resolves the commit and caches it onto `app.commit`; the activity
-// refuses later calls once the published commit differs, so the session never
-// mixes two versions of a tree. The `mount` listing reads the same object.
+// The first access fetches the tree once; directory listings are then answered
+// locally (`localList`, so they cost no fetch budget) and only file contents
+// are fetched, each once. The commit is cached onto `app.commit`, so the
+// `mount` listing (reading the same object) shows it, and every read names it:
+// files under a commit never change, so the session keeps one consistent tree.
 //
 // `request(method, paramsJson) -> string` is the statically imported
 // `obelisk-agent:mounts/apps.request` (throws a string on error).
+
+const MAX_LINK_HOPS = 10;
 
 // `app` is `{name}` (extra fields are ignored); mutated in place with
 // `commit` once resolved, so callers holding the same object (e.g. the app
 // registry backing the `mount` listing) see it too.
 export function mount(fs, request, mountDir, app) {
+    let tree = null;
+    const load = () => {
+        if (!tree) tree = fetchTree(request, app);
+        return tree;
+    };
     const provider = {
+        localList: true,
         list(remotePath) {
-            const body = call(request, "list", remotePath, app);
-            let entries;
-            try {
-                entries = JSON.parse(body);
-            } catch (error) {
-                throw `list did not return JSON: ${error.message}`;
-            }
-            if (!Array.isArray(entries)) throw "list did not return a JSON array";
-            return entries.map(parseEntry);
+            return list(load(), app.commit, remotePath);
         },
         read(remotePath) {
-            return call(request, "read", remotePath, app);
+            const t = load();
+            const real = resolve(t, normalize(remotePath));
+            if (real === null || !t.files.has(real)) throw `${remotePath} not found`;
+            return request("read", JSON.stringify({ name: app.name, commit: app.commit, path: real }));
         },
     };
     fs.registerWebMount(mountDir.replace(/\/+$/, ""), "", provider);
 }
 
-function call(request, method, remotePath, app) {
-    const commit = pinnedCommit(request, app);
-    return request(method, JSON.stringify({ name: app.name, commit, path: remotePath }));
-}
-
-function pinnedCommit(request, app) {
-    if (app.commit) return app.commit;
-    const commit = request("resolve", JSON.stringify({ name: app.name }));
-    if (typeof commit !== "string" || !/^[0-9a-f]{40}$/i.test(commit)) {
+function fetchTree(request, app) {
+    let parsed;
+    try {
+        parsed = JSON.parse(request("tree", JSON.stringify({ name: app.name })));
+    } catch (error) {
+        if (typeof error === "string") throw error;
+        throw `tree did not return JSON: ${error.message}`;
+    }
+    if (typeof parsed?.commit !== "string" || !/^[0-9a-f]{40}$/.test(parsed.commit)) {
         throw `could not resolve example ${app.name} to a commit`;
     }
-    app.commit = commit;
-    return commit;
+    if (!Array.isArray(parsed.entries)) throw `example ${app.name} has no file listing`;
+    // files: path -> size; links: path -> target; children: dir -> Set of names.
+    const tree = { files: new Map(), links: new Map(), children: new Map([["", new Set()]]) };
+    const addParents = (path) => {
+        let dir = "";
+        for (const segment of path.split("/").slice(0, -1)) {
+            const child = dir ? `${dir}/${segment}` : segment;
+            tree.children.get(dir).add(segment);
+            if (!tree.children.has(child)) tree.children.set(child, new Set());
+            dir = child;
+        }
+        tree.children.get(dir).add(path.slice(path.lastIndexOf("/") + 1));
+    };
+    for (const entry of parsed.entries) {
+        let path;
+        try {
+            path = normalize(entry?.path ?? "");
+        } catch {
+            continue;
+        }
+        if (!path || tree.children.has(path)) continue;
+        if (typeof entry.link === "string") tree.links.set(path, entry.link);
+        else if (typeof entry.size === "number") tree.files.set(path, entry.size);
+        else continue;
+        addParents(path);
+    }
+    app.commit = parsed.commit;
+    return tree;
 }
 
-function parseEntry(entry) {
-    const name = entry?.name;
-    if (typeof name !== "string" || !name || name.includes("/")) {
-        throw "mount entry has no usable name";
+// The real (link-free) path of `path`, or null when nothing exists there or a
+// link leaves the tree.
+function resolve(tree, path, hops = 0) {
+    if (hops > MAX_LINK_HOPS) return null;
+    let base = "";
+    for (const segment of path.split("/")) {
+        if (!segment) continue;
+        const candidate = base ? `${base}/${segment}` : segment;
+        const target = tree.links.get(candidate);
+        if (target !== undefined) {
+            let joined;
+            try {
+                if (target.startsWith("/")) return null;
+                joined = normalize(base ? `${base}/${target}` : target);
+            } catch {
+                return null;
+            }
+            const real = resolve(tree, joined, hops + 1);
+            if (real === null) return null;
+            base = real;
+        } else if (tree.files.has(candidate) || tree.children.has(candidate)) base = candidate;
+        else return null;
     }
-    if (entry?.type === "dir") return { name, kind: "dir" };
-    if (entry?.type === "file") {
-        const size = typeof entry.size === "number" ? entry.size : 0;
-        if (typeof entry.sha !== "string" || !entry.sha) throw `mount file ${name} has no content digest`;
-        return { name, kind: "file", digest: entry.sha, size };
+    return base;
+}
+
+function list(tree, commit, remotePath) {
+    const dir = resolve(tree, normalize(remotePath));
+    if (dir === null) throw `${remotePath || "/"} not found`;
+    const names = tree.children.get(dir);
+    if (!names) throw `${remotePath} is not a directory`;
+    const out = [];
+    for (const name of [...names].sort()) {
+        const real = resolve(tree, dir ? `${dir}/${name}` : name);
+        if (real === null) continue; // broken link
+        if (tree.children.has(real)) out.push({ name, kind: "dir" });
+        else out.push({ name, kind: "file", digest: `${commit}:${real}`, size: tree.files.get(real) });
     }
-    throw `mount entry ${name} has unknown type ${JSON.stringify(entry?.type)}`;
+    return out;
+}
+
+function normalize(path) {
+    const out = [];
+    for (const segment of String(path).split("/")) {
+        if (!segment || segment === ".") continue;
+        if (segment === "..") {
+            if (out.length === 0) throw `${path}: escapes the repo root`;
+            out.pop();
+        } else out.push(segment);
+    }
+    return out.join("/");
 }

@@ -84,7 +84,7 @@ e2e_start_examples_mock() {
     node "$ROOT/test/e2e-examples-server.mjs" "$@" > "$E2E_TMP/examples.log" 2>&1 &
     E2E_EXAMPLES_PID=$!
     e2e_wait_until e2e_examples_listening || { echo "fake examples did not start: $(cat "$E2E_TMP/examples.log")" >&2; return 1; }
-    export EXAMPLES_URL="http://127.0.0.1:${E2E_EXAMPLES_PORT}/docs"
+    export EXAMPLES_URL="http://127.0.0.1:${E2E_EXAMPLES_PORT}"
 }
 
 e2e_cleanup() {

@@ -60,8 +60,8 @@ ${PROGRAMS_JSON:-[
 ''' },
   # Each entry mounts an example repo at /workspace/examples/<name>
   # (src/vendor/just-bash/src/obelisk-web.js -> the mount_apps activity below).
-  # `name` is the tarball the website publishes with the docs of OBELISK_VERSION
-  # (https://obeli.sk/docs/VERSION/NAME.tar.gz, listed in examples.json there);
+  # `name` is an example the website lists for OBELISK_VERSION
+  # (https://obeli.sk/docs/VERSION/examples.json, files under obeli.sk/examples);
   # `description` is a terse "Lang: phrase" surfaced verbatim as a bullet in
   # the system prompt (session-logic.js's renderAppHelp) - keep it short, the
   # repo's own README.md is the place for detail.
@@ -215,9 +215,10 @@ replace_in = ["headers"]
 # --- Reference mounts: example repos ------------------------------------------
 # One activity backs every lazily-listed VFS tree the session mounts to browse
 # example apps while authoring deployments (APPS_JSON above picks which). The
-# website publishes each as a text-only tarball beside the docs of every
-# version; the activity fetches it with examples.json and answers one
-# listing or file per call. EXAMPLES_URL points at a local mock in e2e.
+# website publishes each repo's text files per commit, plus a listing, and
+# names the commit every version uses; the activity fetches the listing once
+# per mount, then one file per call. EXAMPLES_URL (the site root) points at a
+# local mock in e2e.
 
 [[activity_js]]
 name = "mount_apps"
@@ -226,11 +227,11 @@ wit = "src/wit"
 location = "src/activity/example-mounts.js"
 exec.lock_expiry.seconds = 30
 env_vars = [
-  { key = "EXAMPLES_URL", value = "${EXAMPLES_URL:-https://obeli.sk/docs}" },
+  { key = "EXAMPLES_URL", value = "${EXAMPLES_URL:-https://obeli.sk}" },
   { key = "OBELISK_VERSION", value = "${OBELISK_VERSION:-latest}" },
 ]
 [[activity_js.allowed_host]]
-url_prefix = "${EXAMPLES_URL:-https://obeli.sk/docs}/"
+url_prefix = "${EXAMPLES_URL:-https://obeli.sk}/"
 methods = ["GET"]
 
 # --- LLM endpoint: multi-provider client --------------------------------------

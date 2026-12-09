@@ -212,12 +212,12 @@ Agents follow the index links for the target version, preserving resolved links,
 code blocks and tables without the HTML navigation.
 
 JS example apps from the [app catalog](https://obeli.sk/docs/latest/apps/) are
-mounted read-only under `/workspace/examples/<name>`. Each one is the text-only
-tarball the website publishes next to the docs,
-`$EXAMPLES_URL/$OBELISK_VERSION/<name>.tar.gz` (defaults `https://obeli.sk/docs`
-and `latest`); `examples.json` beside them names the commit each was cut from.
-A session pins that commit on first access and refuses reads if the example is
-republished mid-session. Override the list with `APPS_JSON`:
+mounted read-only under `/workspace/examples/<name>`. The website publishes each
+repo's text files per commit under `$EXAMPLES_URL/examples/<name>/<commit>/`, and
+`$EXAMPLES_URL/docs/$OBELISK_VERSION/examples.json` names the commit each version
+uses (defaults `https://obeli.sk` and `latest`). The first access fetches the
+repo's file listing and pins its commit; files are then fetched one at a time and
+cached. Override the list with `APPS_JSON`:
 
 ```sh
 export APPS_JSON='[{"name":"demo-tutorial","description":"JS: the tutorial app"}]'

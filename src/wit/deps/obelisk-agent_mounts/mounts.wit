@@ -1,8 +1,8 @@
 package obelisk-agent:mounts;
 
-// The transport behind every /workspace/examples/<name> mount: example repos
-// published as tarballs with the docs (activity/example-mounts.js).
+// The transport behind every /workspace/examples/<name> mount: example repo
+// files the website publishes per commit (activity/example-mounts.js).
 interface apps {
-  // `resolve` with `{name}`, or `list`/`read` with `{name, commit, path}` params.
+  // `tree` with `{name}`, or `read` with `{name, commit, path}` params.
   request: func(method: string, params-json: string) -> result<string, string>;
 }

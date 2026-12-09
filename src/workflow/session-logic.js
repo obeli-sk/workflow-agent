@@ -131,7 +131,8 @@ const MOUNT_FOOTER =
 export function renderMount(apps, obeliskVersion) {
     let text = MOUNT_HEADER;
     for (const { name, commit } of apps) {
-        const source = `obeli.sk/docs/${obeliskVersion}/${name}.tar.gz${commit ? `, commit ${commit}` : ""}`;
+        // The commit once the first access pinned it, else where it will come from.
+        const source = commit ? `obeli.sk/examples/${name}/${commit}` : `listed in obeli.sk/docs/${obeliskVersion}/examples.json`;
         text += `  /workspace/examples/${name}          example repo, read-only (${source})\n`;
     }
     text += MOUNT_FOOTER;

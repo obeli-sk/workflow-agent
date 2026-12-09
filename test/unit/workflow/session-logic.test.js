@@ -138,7 +138,7 @@ test("renderSystemPrompt composes the base prompt, shell help, apps, and the pro
         "Base instructions.",
         [{ name: "curl", ffqn: "x", description: "fetch" }],
         [{ name: "demo-agent", description: "JS: the starter agent" }],
-        "Network-backed mounts\n  /workspace/examples/demo-agent  example repo, read-only (obeli.sk/docs/v0.43.0/demo-agent.tar.gz, commit 0123456789abcdef0123456789abcdef01234567)\n",
+        "Network-backed mounts\n  /workspace/examples/demo-agent  example repo, read-only (obeli.sk/examples/demo-agent/0123456789abcdef0123456789abcdef01234567)\n",
         promptTail,
     );
     const baseAt = text.indexOf("Base instructions.");
@@ -147,7 +147,7 @@ test("renderSystemPrompt composes the base prompt, shell help, apps, and the pro
     const appsAt = text.indexOf("# Example repos");
     const appEntryAt = text.indexOf("- `demo-agent` - JS: the starter agent");
     const mountsAt = text.indexOf("# Mounts at session start");
-    const pinnedMountAt = text.indexOf("commit 0123456789abcdef0123456789abcdef01234567");
+    const pinnedMountAt = text.indexOf("demo-agent/0123456789abcdef0123456789abcdef01234567");
     const userInputAt = text.indexOf("# User input");
     const askUserAt = text.indexOf("ask-user");
     const subagentsAt = text.indexOf("# Subagents");
@@ -168,12 +168,12 @@ test("renderMount lists example repos and their commit once resolved", () => {
     const apps = [{ name: "demo-agent", description: "" }];
     const out = renderMount(apps, "v0.43.0");
     assert.ok(out.includes("/workspace/examples/demo-agent  "), out);
-    assert.ok(out.includes("(obeli.sk/docs/v0.43.0/demo-agent.tar.gz)"), out);
+    assert.ok(out.includes("(listed in obeli.sk/docs/v0.43.0/examples.json)"), out);
     assert.ok(!out.includes("/workspace/cloud"));
 
     apps[0].commit = "0123456789abcdef0123456789abcdef01234567";
     const pinned = renderMount(apps, "v0.43.0");
-    assert.ok(pinned.includes("(obeli.sk/docs/v0.43.0/demo-agent.tar.gz, commit 0123456789abcdef0123456789abcdef01234567)"), pinned);
+    assert.ok(pinned.includes("(obeli.sk/examples/demo-agent/0123456789abcdef0123456789abcdef01234567)"), pinned);
 });
 
 test("validateSlug enforces the kebab-case shape", () => {
