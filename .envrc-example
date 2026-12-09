@@ -7,7 +7,7 @@ use flake .
 # the agent reaches on LLM_BASE_URL=http://127.0.0.1:9190/v1.
 export OBELISKNET_LLM_BASE_URL="https://openrouter.ai/api/v1"
 # export OBELISKNET_LLM_API_KEY="..."
-# export OBELISKNET_LLM_DEFAULT_MODEL="anthropic/claude-sonnet-4.5"   # listed as `default`
+# Other settings of the integration (default model, API rules): obelisknet-local README.
 ## agent-backed-llm-server (Claude and Codex subscriptions)
 # export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:9290/v1"
 
