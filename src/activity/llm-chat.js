@@ -5,7 +5,7 @@
 //
 // obelisk-agent:llm/chat.completion:
 //   func(system: string, delta-json: string, tools-json: string, model: string,
-//        effort: string, history-ids: list<string>)
+//        effort: string, session-id: string, history-length: u32, api: string)
 //     -> result<variant {
 //          reply(record { content-json: string, stop-reason: string }),
 //          rate-limited(record { retry-after-seconds: u32, message: string }),
@@ -16,6 +16,10 @@
 //   block(text)  = { type: "text", text }
 //   block(use)   = { type: "tool_use", id, name, input }          // input: object
 //   block(result)= { type: "tool_result", tool_use_id, content, is_error? }
+//   reasoning blocks, stored unchanged and sent back only to their own API:
+//     { type: "thinking"|"redacted_thinking", ... }       // anthropic-messages
+//     { type: "openai_reasoning", item }                   // openai-responses
+//     { type: "openai_reasoning_details", details: [...] } // openai-chat-completions
 //   tool         = { name, description, input_schema }            // input_schema: JSON Schema
 //   reply.content-json = JSON array of assistant blocks (text + tool_use)
 //   stop-reason  = "end_turn" | "tool_use" | "max_tokens" | "other"
@@ -24,11 +28,11 @@
 // A 429 is returned in-band as `rate-limited` so the workflow can durably sleep.
 
 const DEFAULT_MAX_TOKENS = 8192;
-import { loadMessages, obeliskApi } from "./llm-history.js";
+import { loadMessages } from "./llm-history.js";
 import { llmEndpoint, resolveModel } from "../shared/model-catalog.js";
 
-export default async function completion(system, deltaJson, toolsJson, model, effort, historyIds, api) {
-    const messages = await loadMessages(historyIds, deltaJson, historyIds.length ? obeliskApi() : null);
+export default async function completion(system, deltaJson, toolsJson, model, effort, sessionId, historyLength, api) {
+    const messages = await loadMessages(sessionId, historyLength, deltaJson);
     const tools = parseJson(toolsJson, 'tools-json', []);
     let cfg;
     try { cfg = await resolveModel(model, api); }
@@ -131,10 +135,14 @@ async function callAnthropic(cfg, system, messages, tools, toolNames, level) {
     const body = {
         model: wireModel(cfg),
         max_tokens: maxTokens(cfg),
-        messages: encodeMessages(messages, toolNames),
+        messages: withCacheBreakpoint(encodeMessages(messages, toolNames)),
     };
     applyAnthropicThinking(body, wireModel(cfg), level);
-    if (system) body.system = system;
+    // Two prompt-cache breakpoints: the system prompt (with the tools before it)
+    // stays cached even if a turn adds more blocks than the cache lookback
+    // covers, and the end of the conversation caches the history for the next
+    // request, which repeats it byte for byte and appends the new messages.
+    if (system) body.system = [{ type: 'text', text: system, cache_control: CACHE_CONTROL }];
     if (tools.length > 0) body.tools = tools.map((t) => ({ name: toolNames.encode(t.name), description: t.description, input_schema: t.input_schema }));
 
     const headers = { 'content-type': 'application/json', accept: 'application/json', 'anthropic-version': '2023-06-01' };
@@ -143,9 +151,13 @@ async function callAnthropic(cfg, system, messages, tools, toolNames, level) {
     const { data, rate_limited } = await post(`${baseOf(cfg)}/messages`, headers, body);
     if (rate_limited) return { rate_limited };
 
+    // Thinking blocks are kept unchanged and in place: later requests send them
+    // back with the rest of the reply, as the API expects during tool use and so
+    // the model keeps its earlier reasoning. The OpenAI adapters skip them.
     const content = [];
     for (const block of arr(data.content)) {
-        if (block.type === 'text') content.push({ type: 'text', text: String(block.text || '') });
+        if (block.type === 'thinking' || block.type === 'redacted_thinking') content.push(block);
+        else if (block.type === 'text') content.push({ type: 'text', text: String(block.text || '') });
         else if (block.type === 'tool_use') content.push({ type: 'tool_use', id: block.id, name: toolNames.decode(block.name), input: block.input || {} });
     }
     return { content, stop_reason: normalizeStop(data.stop_reason) };
@@ -164,6 +176,8 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
             }));
             const out = { role: 'assistant', content: text || null };
             if (toolCalls.length > 0) out.tool_calls = toolCalls;
+            const details = blocks(msg, 'openai_reasoning_details').flatMap((b) => arr(b.details));
+            if (details.length > 0) out.reasoning_details = details;
             wire.push(out);
         } else {
             // A user message may carry text and/or tool_result blocks. Tool results
@@ -193,6 +207,11 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
     const message = choice ? choice.message : null;
     if (!message) throw `chat response had no choices: ${JSON.stringify(data).slice(0, 500)}`;
     const content = [];
+    // Reasoning some backends (OpenRouter) return as reasoning_details, kept
+    // unchanged to be sent back on this assistant message. The plain
+    // reasoning / reasoning_content strings are not sent back: some backends
+    // reject them as input.
+    if (arr(message.reasoning_details).length > 0) content.push({ type: 'openai_reasoning_details', details: message.reasoning_details });
     if (typeof message.content === 'string' && message.content) content.push({ type: 'text', text: message.content });
     for (const tc of arr(message.tool_calls)) {
         content.push({ type: 'tool_use', id: tc.id || '', name: toolNames.decode(tc.function?.name || ''), input: parseArgs(tc.function?.arguments) });
@@ -205,13 +224,25 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
 async function callOpenAIResponses(cfg, system, messages, tools, toolNames, level) {
     const input = [];
     for (const msg of messages) {
-        const text = textOf(msg);
         if (msg.role === 'assistant') {
-            if (text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
-            for (const b of blocks(msg, 'tool_use')) {
-                input.push({ type: 'function_call', call_id: b.id, name: toolNames.encode(b.name), arguments: JSON.stringify(b.input || {}) });
+            // Replay the reply's items in the order they were returned, reasoning
+            // included; consecutive text blocks form one assistant message.
+            let text = '';
+            const flushText = () => {
+                if (text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+                text = '';
+            };
+            for (const b of arr(msg.content)) {
+                if (b?.type === 'text') { text += String(b.text || ''); continue; }
+                if (b?.type === 'openai_reasoning') { flushText(); input.push(b.item); }
+                else if (b?.type === 'tool_use') {
+                    flushText();
+                    input.push({ type: 'function_call', call_id: b.id, name: toolNames.encode(b.name), arguments: JSON.stringify(b.input || {}) });
+                }
             }
+            flushText();
         } else {
+            const text = textOf(msg);
             if (text) input.push({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
             for (const b of blocks(msg, 'tool_result')) {
                 input.push({ type: 'function_call_output', call_id: b.tool_use_id, output: String(b.content || '') });
@@ -243,7 +274,11 @@ async function callOpenAIResponses(cfg, system, messages, tools, toolNames, leve
     const content = [];
     let sawToolCall = false;
     for (const item of arr(data.output)) {
-        if (item.type === 'function_call') {
+        if (item.type === 'reasoning') {
+            // Stateless (store:false) reasoning items carry encrypted_content;
+            // kept unchanged so later requests send them back in order.
+            content.push({ type: 'openai_reasoning', item });
+        } else if (item.type === 'function_call') {
             sawToolCall = true;
             content.push({ type: 'tool_use', id: item.call_id || item.id || '', name: toolNames.decode(item.name || ''), input: parseArgs(item.arguments) });
         } else if (item.type === 'message') {
@@ -335,10 +370,22 @@ function parseArgs(text) {
 function arr(v) { return Array.isArray(v) ? v : []; }
 function blocks(msg, type) { return arr(msg && msg.content).filter((b) => b && b.type === type); }
 function textOf(msg) { return blocks(msg, 'text').map((b) => String(b.text || '')).join(''); }
+const CACHE_CONTROL = { type: 'ephemeral' };
+// Marks the last block of the conversation as a cache breakpoint, on a copy.
+function withCacheBreakpoint(messages) {
+    const last = messages[messages.length - 1];
+    if (!last || last.content.length === 0) return messages;
+    const content = [...last.content];
+    content[content.length - 1] = { ...content[content.length - 1], cache_control: CACHE_CONTROL };
+    return [...messages.slice(0, -1), { ...last, content }];
+}
+// Blocks other APIs stored in a reply; a session keeps one API, but they are
+// dropped here rather than sent to the Messages API.
+const FOREIGN_BLOCKS = new Set(['openai_reasoning', 'openai_reasoning_details']);
 function encodeMessages(messages, toolNames) {
     return arr(messages).map((msg) => ({
         ...msg,
-        content: arr(msg.content).map((block) => {
+        content: arr(msg.content).filter((block) => !FOREIGN_BLOCKS.has(block?.type)).map((block) => {
             if (!block || block.type !== 'tool_use') return block;
             return { ...block, name: toolNames.encode(block.name) };
         }),

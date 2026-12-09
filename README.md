@@ -8,6 +8,15 @@ shell yourself by prefixing a message with `$ `, e.g. `$ ls /workspace`.
 Sessions survive restarts. A session waiting for you or for the model costs
 nothing but a database row, and it resumes exactly where it left off.
 
+Durable execution and the app's SQL database split the work. The session
+workflow drives the conversation; everything it publishes (the transcript, its
+name, and the accepted LLM exchanges each model call rebuilds its request from)
+is appended to the SQL integration by the `db_append` activity, keyed by
+position so a retried append writes nothing twice. The web UI and `chat` read
+sessions from the database, so a transcript outlives its execution: once
+retention removes the execution, the session stays listed as archived. The
+schema is in [`migrations/`](migrations).
+
 ## Deploying to Obelisk Cloud
 
 ### 1. Clone and name the app
@@ -78,8 +87,9 @@ WORKFLOW_AGENT_CLOUD_TOKEN="$(cat "$TOKEN_FILE")" obelisk cloud app push \
 ```
 
 This uploads `app.toml`, `deployment.toml`, and the JavaScript sources, then
-activates the deployment. The app uses your account's LLM integration for
-model access.
+activates the deployment after applying the database migrations. The app uses
+your account's LLM integration for model access and its own SQL database, which
+supplies `DATABASE_URL`, for sessions.
 
 After the push succeeds, remove the temporary credential file.
 
@@ -119,6 +129,14 @@ Open http://localhost:9091. `just serve` uses `obelisk server run --dev` to
 start the private `internal` server on localhost without credentials, and the
 local browser service when available (see [Browser control](#browser-control)).
 
+It also runs `obelisknet-local sql` (from
+[obelisknet-local](https://github.com/obeli-sk/obelisknet-local), provided by
+the dev shell) to serve the session database on
+`DATABASE_URL=http://127.0.0.1:9198`, applying the migrations declared in
+`app.toml`. The file is where `obelisk cloud app db pull --sql` restores the
+cloud database, so a pulled copy can be browsed locally. To use another Hrana
+server, set `LOCAL_SQL=false` and `DATABASE_URL`.
+
 You can send messages while the agent is working. A message is queued for the
 agent's next step, and a `$ ` command runs right away. A session with no input
 for 7 days ends on its own.
@@ -135,6 +153,7 @@ Web UI addresses are internal public-env sources declared in `app.toml`:
 | --- | --- | --- |
 | `OBELISK_API_URL` | API listener URL | The agent's own instance for UI polling and session control. |
 | `OBELISK_UI_URL` | Web UI listener URL | Browser links; ObeliskNet sets the public URL. |
+| `DATABASE_URL` | `obelisknet-local` locally; supplied by cloud | The session database's Hrana URL. |
 
 ### LLM
 

@@ -171,6 +171,12 @@ export function emptyReplyError(turnIndex) {
     return { id: `empty-reply-${turnIndex}`, text: "model returned an empty response again; ending the turn", turn_index: turnIndex };
 }
 
+// The reply as the assistant_reply event publishes it: the text and tool calls
+// the transcript shows. Reasoning blocks stay only in the LLM history.
+export function publishedContentJson(content) {
+    return JSON.stringify(content.filter((block) => block?.type === "text" || block?.type === "tool_use"));
+}
+
 export function hasUserVisibleText(content) {
     return content.some((block) => block?.type === "text" && typeof block.text === "string" && block.text.trim() !== "");
 }

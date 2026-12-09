@@ -13,8 +13,8 @@
 // `stub` interface's `interrupt: func() -> result<string, string>` (see
 // wit/deps/obelisk-agent_stub/stub.wit). Naming follows the
 // `<camelCase-fn>Submit` convention session.js already established for the
-// same module's `injection`/`record-output` functions
-// (`injectionSubmit`/`recordOutputSubmit`, both imported from
+// same module's `injection`/`ask-user` functions
+// (`injectionSubmit`/`askUserSubmit`, both imported from
 // "obelisk-agent:stub-obelisk-ext/stub").
 import { interruptSubmit } from "obelisk-agent:stub-obelisk-ext/stub";
 import { ScriptWatchGuard } from "./script-watch-logic.js";

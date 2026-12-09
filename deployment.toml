@@ -167,7 +167,8 @@ pattern = "https://*.${OBELISK_CLOUD_APPS_DOMAIN:-obelisk.works}"
 methods = ["GET"]
 
 # Peer sessions: discover, inspect, message, and create other workflow-agent
-# sessions on THIS instance (OBELISK_API_URL).
+# sessions on THIS instance (OBELISK_API_URL). Transcripts and names come from
+# the session database (DATABASE_URL).
 [[activity_js]]
 name = "program_chat"
 ffqn = "obelisk-agent:programs/program.chat"
@@ -185,13 +186,12 @@ env_vars = [
   { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
   { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
+  "DATABASE_URL",
 ]
 [[activity_js.allowed_host]]
-url_prefix = "${OBELISK_API_URL}"
-methods = ["GET"]
-url_regex_suffix = "/v1/executions"
-secrets = ["OBELISK_API_TOKEN"]
-replace_in = ["headers"]
+url_prefix = "${DATABASE_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v2/pipeline$"
 [[activity_js.allowed_host]]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["PUT"]
@@ -202,6 +202,12 @@ replace_in = ["headers"]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["POST"]
 url_regex_suffix = "/v1/executions$"
+secrets = ["OBELISK_API_TOKEN"]
+replace_in = ["headers"]
+[[activity_js.allowed_host]]
+url_prefix = "${OBELISK_API_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v1/executions/status/batch$"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
 
@@ -258,15 +264,13 @@ max_retries = 3
 env_vars = [
   { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
-  { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
+  "DATABASE_URL",
 ]
-# Reconstructs history from prior LLM executions (activity/llm-history.js).
+# Reads the session's accepted LLM exchanges (activity/llm-history.js).
 [[activity_js.allowed_host]]
-url_prefix = "${OBELISK_API_URL}"
+url_prefix = "${DATABASE_URL}"
 methods = ["POST"]
-url_regex_suffix = "/v1/executions/events/batch$"
-secrets = ["OBELISK_API_TOKEN"]
-replace_in = ["headers"]
+url_regex_suffix = "/v2/pipeline$"
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
@@ -358,6 +362,23 @@ url_regex_suffix = "/v1/executions/E_[^/]+/status$"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
 
+# --- Session database -----------------------------------------------------------
+# The workflow appends what a session publishes (the transcript the UI and peer
+# sessions read, including renames) and its accepted LLM exchanges (the history
+# llm_chat rebuilds) to the app's SQL integration. Schema: migrations/, declared
+# in app.toml.
+[[activity_js]]
+name = "db_append"
+ffqn = "obelisk-agent:db/sessions.append"
+wit = "src/wit"
+location = "src/activity/db/append.js"
+exec.lock_expiry.seconds = 10
+env_vars = ["DATABASE_URL"]
+[[activity_js.allowed_host]]
+url_prefix = "${DATABASE_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v2/pipeline$"
+
 # --- Stub activity: human-in-the-loop -----------------------------------------
 
 [[activity_stub]]
@@ -371,19 +392,6 @@ wit = "src/wit"
 [[activity_stub]]
 name = "session_injection"
 ffqn = "obelisk-agent:stub/stub.injection"
-wit = "src/wit"
-
-[[activity_stub]]
-name = "session_record_output"
-ffqn = "obelisk-agent:stub/stub.record-output"
-wit = "src/wit"
-
-# Renames publish on their own join set through this dedicated stub, so
-# consumers fetch a session's current name with one bounded request instead of
-# scanning the mixed session-events stream.
-[[activity_stub]]
-name = "session_renamed"
-ffqn = "obelisk-agent:stub/stub.session-renamed"
 wit = "src/wit"
 
 # Per-script interrupt offer: the workflow submits one child per running bash
@@ -440,8 +448,14 @@ env_vars = [
   { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
   { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
+  "DATABASE_URL",
 ]
-# Read-only API access for the polling UI (statuses, responses, events, logs,
+# Session list and transcripts.
+[[webhook_endpoint_js.allowed_host]]
+url_prefix = "${DATABASE_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v2/pipeline$"
+# Read-only API access for the polling UI (statuses, results, logs,
 # deployments, files). These run as direct fetches from the webhook instead of
 # one child activity per call.
 [[webhook_endpoint_js.allowed_host]]
@@ -450,7 +464,7 @@ methods = ["GET"]
 url_regex_suffix = "/v1/executions|/v1/deployments|/v1/info|/v1/files/"
 secrets = ["OBELISK_API_TOKEN"]
 replace_in = ["headers"]
-# ui-api watch stream: followed statuses of the open and listed runs.
+# ui-api run list, details and watch stream: statuses of the listed and open runs.
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["POST"]
@@ -491,7 +505,12 @@ env_vars = [
   { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
   { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
+  "DATABASE_URL",
 ]
+[[webhook_endpoint_js.allowed_host]]
+url_prefix = "${DATABASE_URL}"
+methods = ["POST"]
+url_regex_suffix = "/v2/pipeline$"
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${OBELISK_API_URL}"
 methods = ["GET"]

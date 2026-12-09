@@ -108,6 +108,11 @@ export function appConfig(text, path = "app.toml") {
         .sort((a, b) => compare(entryName(a), entryName(b)));
 
     validateCloudIntegrations(cloud.integrations ?? {}, toml.public_env ?? {}, toml.secrets ?? {});
+    try {
+        integrationFileRefs(text);
+    } catch (error) {
+        fail(error);
+    }
 
     const outbound = table(toml.outbound_http, "outbound_http", fail);
     for (const key of Object.keys(outbound)) {
@@ -245,4 +250,43 @@ export function configName(name) {
     if (typeof name !== "string" || name.length === 0 || name.length > 128 || /^\d/.test(name) || !/^[A-Za-z0-9_]+$/.test(name)) {
         throw `Invalid configuration name: ${name ?? ""}`;
     }
+}
+
+// PORT: app.rs's `MAX_INTEGRATION_FILES_BYTES`: the files integration settings reference, in total.
+export const MAX_INTEGRATION_FILES_BYTES = 1 << 20;
+
+// PORT: app.rs's `normalize_relative_path`: `a/./b/` as `a/b`; null for absolute paths, `..` and empty paths.
+export function normalizeRelativePath(path) {
+    if (path.startsWith("/") || path.includes("\\")) return null;
+    const segments = path.split("/").filter((segment) => segment !== "" && segment !== ".");
+    return segments.length > 0 && !segments.includes("..") ? segments.join("/") : null;
+}
+
+// PORT: app.rs's `integration_file_refs`: the `{ dir = "..." }` and `{ file = "..." }` settings of
+// cloud integrations as `{ path, dir }`, normalized relative to app.toml.
+export function integrationFileRefs(text) {
+    const integrations = parseToml(text).cloud?.integrations ?? {};
+    const refs = [];
+    for (const name of Object.keys(integrations).sort()) {
+        const integration = integrations[name];
+        for (const key of Object.keys(integration).sort()) {
+            if (key === "env") continue;
+            const value = integration[key];
+            if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+            const entries = Object.entries(value);
+            if (entries.length !== 1 || !["dir", "file"].includes(entries[0][0])) continue;
+            const [kind, path] = entries[0];
+            const normalized = typeof path === "string" ? normalizeRelativePath(path) : null;
+            if (normalized === null) throw `Cloud integration \`${name}\` \`${key}.${kind}\` must be a relative path without \`..\``;
+            refs.push({ path: normalized, dir: kind === "dir" });
+        }
+    }
+    return refs;
+}
+
+// PORT: cloud.rs's `config_body`: app.toml alone as TOML, or with its integration files as JSON.
+export function configBody(appToml, files) {
+    return Object.keys(files).length === 0
+        ? { contentType: "application/toml", body: appToml }
+        : { contentType: "application/json", body: JSON.stringify({ app_toml: appToml, files }) };
 }

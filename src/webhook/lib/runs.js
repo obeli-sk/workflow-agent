@@ -1,28 +1,30 @@
-// Run listing (sidebar) and per-run detail assembly: normalise an execution and
-// its derived children into the transcript, status, and pending human-gate shape
-// the UI renders.
+// Run listing (sidebar) and per-run detail assembly: the session list and
+// transcripts come from the database, liveness from the executions' statuses.
+// A session whose execution Obelisk's retention removed stays readable as
+// archived.
 
 import {
     getExecutionLogs,
     getExecutionRecord,
-    getExecutionStatus,
-    listExecutions,
+    getExecutionStatuses,
+    listUpgradeFailed,
 } from "./obelisk-api.js";
-import {
-    loadLatestAgentState,
-    loadLatestSessionName,
-    loadResponses,
-    parseJoinName,
-} from "./responses.js";
-import { SESSION_STATE_LABELS, emptyMarkers, projectSessionState } from "../../shared/session-state.js";
+import { listSessions, loadTranscript, parseJoinName } from "./transcript.js";
+import { SESSION_STATE_LABELS, projectSessionState } from "../../shared/session-state.js";
 
-const WORKFLOW_FFQN = "obelisk-agent:workflow/workflow.run-cancellable";
+// At most 200: the status batch limit.
+const LIST_LENGTH = 100;
+// Stuck executions counted for the sidebar banner; more shows as "100+".
+const UPGRADE_FAILED_LENGTH = 100;
+
 function pickRunState(workflowStatus) {
-    const ps = workflowStatus?.pending_state || null;
+    if (!workflowStatus) return { status: "finished", result_kind: null, join_name: "", archived: true };
+    const ps = workflowStatus.pending_state || null;
     return {
         status: ps?.status || "unknown",
         result_kind: ps?.result_kind ?? null,
         join_name: parseJoinName(ps?.join_set_id),
+        archived: false,
     };
 }
 
@@ -30,40 +32,52 @@ function pickRunState(workflowStatus) {
 // label/cls straight from SESSION_STATE_LABELS.
 function projectRun(runState, working, markers) {
     const state = projectSessionState({
-        status: runState.status,
+        status: runState.archived ? "archived" : runState.status,
         resultKind: runState.result_kind,
         joinName: runState.join_name,
         working,
         markers,
+        upgradeFailed: runState.upgrade_failed,
     });
     const [label, cls] = SESSION_STATE_LABELS[state];
     return { state, label, cls };
 }
 
 export async function listRuns() {
-    // Derived executions are included so child sessions created via
-    // `chat create` appear nested under their parent (the FFQN prefix filters
-    // out every other derived child kind).
-    const executions = await listExecutions(WORKFLOW_FFQN, "", true, false, 100);
-    const runs = await Promise.all(executions.map(async (e) => {
-        const id = e.execution_id;
-        const runState = pickRunState(e);
-        const [latest, name] = await Promise.all([
-            loadLatestAgentState(id),
-            loadLatestSessionName(id),
-        ]);
+    const [sessions, upgradeFailed] = await Promise.all([
+        listSessions(LIST_LENGTH),
+        listUpgradeFailed("", UPGRADE_FAILED_LENGTH),
+    ]);
+    const statuses = new Map();
+    if (sessions.length) {
+        for (const item of await getExecutionStatuses(sessions.map((s) => s.id))) {
+            statuses.set(item.execution_id, item);
+        }
+    }
+    const stuckIds = new Set(upgradeFailed.map((item) => item.execution_id));
+    const runs = sessions.map((session) => {
+        const runState = pickRunState(statuses.get(session.id));
+        runState.upgrade_failed = stuckIds.has(session.id);
         const working = runState.status === "blocked_by_join_set" && runState.join_name === "user"
-            && latest.working;
+            && session.working;
         return {
-            id,
-            created_at: e.created_at || "",
+            id: session.id,
+            created_at: session.created_at,
             ...runState,
             working,
-            ...projectRun(runState, latest.working, latest.markers || emptyMarkers()),
-            name,
+            ...projectRun(runState, session.working, session.markers),
+            name: session.name,
         };
-    }));
-    return { runs: nestChildren(runs) };
+    });
+    return {
+        runs: nestChildren(runs),
+        // Every stuck execution, not only sessions: webhooks and child
+        // workflows stall the same way.
+        upgrade_failed: {
+            count: upgradeFailed.length,
+            more: upgradeFailed.length >= UPGRADE_FAILED_LENGTH,
+        },
+    };
 }
 
 // Child sessions (derived executions: `<parent-id>.<join-set-ref>`) render
@@ -99,51 +113,28 @@ function nestChildren(runs) {
 
 export async function detailRun(id, cursorState) {
     const resetTranscript = cursorState.workflowId !== id;
-    const responseCursor = resetTranscript ? 0 : cursorState.responseCursor;
-    const [status, walk] = await Promise.all([
+    const eventCursor = resetTranscript ? 0 : cursorState.eventCursor;
+    const [status, walk, upgradeFailed] = await Promise.all([
         loadStatus(id),
-        loadResponses(id, responseCursor),
+        loadTranscript(id, eventCursor),
+        loadUpgradeFailed(id),
     ]);
-    const finalResult = await loadFinalResult(id, status);
     const started = walk.sessionStarted;
-    const runState = pickRunState(status);
-    // Exact markers from the full event walk (the sidebar scan is bounded).
-    const markers = {
-        lastReplyTurn: null,
-        stepLimitTurn: null,
-        lastShellTurn: null,
-        hasShellEvents: walk.shellEvents.length > 0,
-    };
-    for (const reply of walk.replies) {
-        if (!reply.turn_complete) continue;
-        const turn = Number.isInteger(reply.turn_index) ? reply.turn_index : -1;
-        if (typeof reply.reply?.response === "string" && reply.reply.response) {
-            markers.lastReplyTurn = Math.max(markers.lastReplyTurn ?? -1, turn);
-        }
-    }
-    for (const shell of walk.shellEvents) {
-        if (!shell.turn_complete) continue;
-        const turn = Number.isInteger(shell.turn_index) ? shell.turn_index : -1;
-        if (turn >= 0) markers.lastShellTurn = Math.max(markers.lastShellTurn ?? -1, turn);
-    }
-    for (const error of walk.agentErrors) {
-        if (error.id.startsWith("step-limit-")) {
-            markers.stepLimitTurn = Math.max(
-                markers.stepLimitTurn ?? -1,
-                Number.isInteger(error.turn_index) ? error.turn_index : -1,
-            );
-        }
-    }
+    // Without an execution the session is archived; with neither an
+    // execution nor a row the id is unknown.
+    const runState = pickRunState(status ?? (walk.exists ? null : { pending_state: { status: "unknown" } }));
+    runState.upgrade_failed = upgradeFailed;
+    const finalResult = runState.status === "finished" && !runState.archived ? await loadFinalResult(id) : null;
     return {
         id,
         ...runState,
-        ...projectRun(runState, walk.agentWorking === true, markers),
-        created_at: status?.created_at || "",
+        ...projectRun(runState, walk.working, walk.markers),
+        created_at: status?.created_at || walk.sessionCreatedAt || "",
         prompt: started?.prompt || null,
         backend: started?.backend || null,
         effort: started?.effort || null,
         api: started?.api || null,
-        name: walk.sessionName ?? null,
+        name: walk.sessionName,
         system_prompt: started?.system_prompt || null,
         transcript: {
             reset: resetTranscript,
@@ -157,24 +148,30 @@ export async function detailRun(id, cursorState) {
             agent_errors: walk.agentErrors,
             session_started: walk.sessionStarted,
             sent_results: walk.toolResults,
-            input_offer: walk.inputOffer,
+            // An archived session has no execution left to take input.
+            input_offer: runState.archived ? null : walk.inputOffer,
             agent_working: walk.agentWorking,
-            response_cursor: walk.cursor,
+            event_cursor: walk.cursor,
         },
         final_result: finalResult,
     };
 }
 
+// The status, or null when the execution does not exist.
 async function loadStatus(id) {
-    try { return await getExecutionStatus(id); }
-    catch (_) { return null; }
+    const [status] = await getExecutionStatuses([id]);
+    return status ?? null;
 }
 
-async function loadFinalResult(id, status) {
-    if (status?.pending_state?.status !== "finished") return null;
-    try {
-        return await getExecutionRecord(id);
-    } catch (e) { return { error: String(e) }; }
+// The prefix also matches the run's derived executions.
+async function loadUpgradeFailed(id) {
+    const items = await listUpgradeFailed(id, UPGRADE_FAILED_LENGTH);
+    return items.some((item) => item.execution_id === id);
+}
+
+async function loadFinalResult(id) {
+    try { return await getExecutionRecord(id); }
+    catch (e) { return { error: String(e) }; }
 }
 
 // Logs are loaded lazily from a separate endpoint because a run can have many

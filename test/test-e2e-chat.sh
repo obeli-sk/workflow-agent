@@ -102,24 +102,20 @@ run_detail "$PARENT_ID" | APP_NAME_CONFIGURED="$APP_NAME_CONFIGURED" node -e '
     require("node:assert/strict").ok(detail.system_prompt.includes(`You are running in the Obelisk app ${name}.`), detail.system_prompt);
 '
 
-echo ">>> /api/watch streams status and session-event signals"
+echo ">>> /api/watch streams statuses as the run changes"
 WATCH_LOG="$E2E_TMP/watch.log"
-# Start after the events seen so far, so the run signal must come from the next turn.
-WATCH_CURSOR="$(run_detail "$PARENT_ID" | node -e \
-    'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).transcript.response_cursor))')"
 curl --silent --no-buffer --max-time 60 \
-    "http://127.0.0.1:${UI_PORT}/api/watch?run=${PARENT_ID}&cursor=${WATCH_CURSOR}" >"$WATCH_LOG" &
+    "http://127.0.0.1:${UI_PORT}/api/watch?run=${PARENT_ID}" >"$WATCH_LOG" &
 WATCH_PID=$!
-watch_saw() { grep -q "$1" "$WATCH_LOG"; }
-e2e_wait_until watch_saw "event: statuses" \
+statuses_seen() { grep -c '^event: statuses' "$WATCH_LOG" || true; }
+watch_has_statuses() { (( $(statuses_seen) > ${1:-0} )); }
+e2e_wait_until watch_has_statuses 0 \
     || { echo "watch sent no statuses: $(cat "$WATCH_LOG")" >&2; exit 1; }
-if watch_saw "event: run"; then
-    echo "watch signalled already-seen session events: $(cat "$WATCH_LOG")" >&2
-    exit 1
-fi
+INITIAL_STATUSES="$(statuses_seen)"
+# Each database append is a child execution, so the turn bumps the run's version.
 shell_turn "$PARENT_ID" "shell-watch-signal" 'true' >/dev/null
-e2e_wait_until watch_saw "event: run" \
-    || { echo "watch sent no run signal: $(cat "$WATCH_LOG")" >&2; exit 1; }
+e2e_wait_until watch_has_statuses "$INITIAL_STATUSES" \
+    || { echo "watch sent no statuses for the turn: $(cat "$WATCH_LOG")" >&2; exit 1; }
 kill "$WATCH_PID" 2>/dev/null || true
 
 echo ">>> renaming the parent via chat rename and seeing it on /api/runs"

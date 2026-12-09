@@ -18,11 +18,17 @@ export const SESSION_STATES = {
     FAILED: "failed",
     SHELL_ONLY: "shell-only",
     PAUSED: "paused",
+    // Replaying against the active deployment diverged (a non-deterministic
+    // change); Obelisk stops advancing the execution until a compatible
+    // deployment is active.
+    UPGRADE_FAILED: "upgrade-failed",
+    // The transcript outlives the execution, which Obelisk's retention removed.
+    ARCHIVED: "archived",
     UNKNOWN: "unknown",
 };
 
 // Terminal marker turns derived from the session-event stream; both readers
-// (full walk in chat.js, recent-window scan in webhook/lib/responses.js)
+// (full walk in chat.js, recent-window scan in webhook/lib/transcript.js)
 // produce this shape so the projection stays identical.
 //   lastReplyTurn: newest assistant text message that completed a turn.
 //   stepLimitTurn: newest MAX_STEPS agent error.
@@ -37,14 +43,17 @@ export const SESSION_STATES = {
 
 /**
  * @param {object} input
- * @param {string} input.status obelisk pending_state.status
+ * @param {string} input.status obelisk pending_state.status, or "archived" when the execution is gone
  * @param {object|null} input.resultKind parsed final result ({ok}|{err}) when finished
  * @param {string} input.joinName suffix of the blocked-on join set
  * @param {boolean} input.working latest agent_status.working flag
  * @param {object} input.markers terminal-marker turns (see above)
+ * @param {boolean} [input.upgradeFailed] listed by Obelisk's `upgrade_failed` filter
  */
-export function projectSessionState({ status, resultKind, joinName, working, markers }) {
+export function projectSessionState({ status, resultKind, joinName, working, markers, upgradeFailed }) {
     if (status === "finished") return finishedState(resultKind);
+    if (status === "archived") return SESSION_STATES.ARCHIVED;
+    if (upgradeFailed) return SESSION_STATES.UPGRADE_FAILED;
     if (status === "paused") return SESSION_STATES.PAUSED;
     if (status === "running") return SESSION_STATES.WORKING;
     if (status === "blocked_by_join_set") {
@@ -119,6 +128,8 @@ export const SESSION_STATE_LABELS = {
     [SESSION_STATES.FAILED]: ["failed", "err"],
     [SESSION_STATES.SHELL_ONLY]: ["shell", ""],
     [SESSION_STATES.PAUSED]: ["paused", "paused"],
+    [SESSION_STATES.UPGRADE_FAILED]: ["upgrade failed", "err"],
+    [SESSION_STATES.ARCHIVED]: ["archived", "finished"],
     [SESSION_STATES.UNKNOWN]: ["unknown", ""],
 };
 
@@ -180,54 +191,27 @@ export function emptyMarkers() {
     return { lastReplyTurn: null, stepLimitTurn: null, lastShellTurn: null, hasShellEvents: false };
 }
 
-// Unwraps one recorded-notification row into its stub payload: hides three
-// levels deep, and generic across join sets. On the session-events join set
-// this is a list<session-event> (record-output batches several events into
-// one response); on session-name it's a lone session-renamed-event. Shared
-// by every /responses reader (webhook/lib/responses.js, activity/chat.js).
-export function sessionEventValue(response) {
-    const event = response?.event?.event?.event;
-    if (!event || event.type !== "child_execution_finished") return null;
-    return event.result?.ok?.value ?? event.result?.ok ?? null;
-}
-
-// Normalizes a session-events row to a list: rows written before
-// record-output started batching (protocol_version < 10) still hold a lone
-// event object on disk, and old rows never disappear once recorded, so
-// readers must accept either shape indefinitely.
-export function sessionEventList(response) {
-    const value = sessionEventValue(response);
-    if (value === null || value === undefined) return [];
-    return Array.isArray(value) ? value : [value];
-}
-
-// Newest-facts scan over one bounded page of GET /responses. Pages always
-// arrive oldest-first regardless of direction (direction only picks the
-// window), so a forward walk makes the newest fact win each overwrite:
+// Newest-facts scan over a window of a session's latest events, oldest first,
+// so a forward walk makes the newest fact win each overwrite:
 //   working: newest agent_status.working flag, null when none is in the window
 //   offerId: newest input_offered.execution_id
 //   markers: terminal-marker turns accumulated across the whole window
 // A backward walk with overwrite semantics would end on the OLDEST fact and
 // resurrect stale flags (a session parked after `$ cmd` looked stuck on
 // thinking because of exactly that).
-export function projectLatestWindow(responses, valueOf = sessionEventList) {
+export function projectLatestWindow(events) {
     const markers = emptyMarkers();
     let working = null;
     let offerId = null;
-    for (const response of responses ?? []) {
-        // record-output now batches several events into one response (older
-        // rows still hold a lone event; valueOf normalizes both to a list).
-        // Each element is applied in order, same as separate rows.
-        for (const value of valueOf(response)) {
-            if (!value || typeof value !== "object") continue;
-            scanMarkers(markers, value);
-            if (sessionEventEndsTurn(value)) offerId = null;
-            if (typeof value.agent_status?.working === "boolean") {
-                working = value.agent_status.working;
-            }
-            if (typeof value.input_offered?.execution_id === "string") {
-                offerId = value.input_offered.execution_id;
-            }
+    for (const value of events ?? []) {
+        if (!value || typeof value !== "object") continue;
+        scanMarkers(markers, value);
+        if (sessionEventEndsTurn(value)) offerId = null;
+        if (typeof value.agent_status?.working === "boolean") {
+            working = value.agent_status.working;
+        }
+        if (typeof value.input_offered?.execution_id === "string") {
+            offerId = value.input_offered.execution_id;
         }
     }
     return { working, offerId, markers };

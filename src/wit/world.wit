@@ -2,6 +2,7 @@ package any:any;
 
 world exports {
   export obelisk-agent:stub/stub;
+  export obelisk-agent:db/sessions;
   export obelisk-agent:llm/chat;
   export obelisk-agent:tools/webapi;
   export obelisk-agent:tools/cloud;

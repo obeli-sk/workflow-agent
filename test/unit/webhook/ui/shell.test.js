@@ -660,7 +660,7 @@ test("one watch stream per tab drives detail refreshes and closes on end", async
     const r = await loadRenderer({ EventSource: FakeEventSource, AbortController });
     r.state.selected = "E_1";
     r.state.detail = { status: "locked" };
-    r.state.transcript = { workflow_id: "E_1", response_cursor: 5 };
+    r.state.transcript = { workflow_id: "E_1", event_cursor: 5 };
     r.state.runs = [
         { id: "E_1", status: "locked" },
         { id: "E_2", status: "blocked_by_join_set" },
@@ -670,10 +670,10 @@ test("one watch stream per tab drives detail refreshes and closes on end", async
     r.ensureWatch();
     assert.equal(FakeEventSource.instances.length, 1);
     const source = FakeEventSource.instances[0];
-    assert.equal(source.url, "/api/watch?run=E_1&cursor=5&ids=E_2");
+    assert.equal(source.url, "/api/watch?run=E_1&ids=E_2");
 
     r.fetchCalls.length = 0;
-    source.emit("run");
+    source.emit("statuses", JSON.stringify([{ id: "E_1", status: "locked", max_version: 9 }]));
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(r.fetchCalls.some((href) => href.startsWith("/api/runs/E_1")), r.fetchCalls.join(","));
 
@@ -685,7 +685,7 @@ test("one watch stream per tab drives detail refreshes and closes on end", async
     r.state.runs.push({ id: "E_4", status: "locked" });
     r.ensureWatch();
     assert.equal(FakeEventSource.instances.length, 2);
-    assert.equal(FakeEventSource.instances[1].url, "/api/watch?run=E_1&cursor=5&ids=E_2%2CE_4");
+    assert.equal(FakeEventSource.instances[1].url, "/api/watch?run=E_1&ids=E_2%2CE_4");
 });
 
 test("call output scroll positions survive a transcript rebuild", async () => {

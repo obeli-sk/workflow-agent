@@ -3,10 +3,11 @@
 //        effort: option<string>, name: option<string>, api: option<string>) -> result<_, string>
 //
 // One persistent Bash
-// instance, a "session-events" notification join set (the workflow self-stubs
-// each event so it lands as a durably readable response), and one
-// "user-{turn}" join set per conversational turn racing each LLM completion
-// against an always-outstanding user-injection offer. Also wires in
+// instance, the session database (each published event and accepted LLM
+// exchange is appended through obelisk-agent:db/sessions.append, so the UI and
+// peers read the transcript and llm_chat rebuilds the conversation from it),
+// and one "user-{turn}" join set per conversational turn racing each LLM
+// completion against an always-outstanding user-injection offer. Also wires in
 // programs and mounts (obelisk-pack.js/obelisk-program.js/
 // obelisk-web.js), per-script interrupt/timeout (script-watch.js),
 // session rename, ask-user, and chat peer sessions (chat.js).
@@ -25,15 +26,8 @@ import * as cloudTools from "obelisk-agent:tools/cloud";
 import * as obelisk from "obelisk:workflow@1.0.0";
 import * as dynamic from "obelisk:workflow-dynamic@1.0.0";
 import { completionSubmit } from "obelisk-agent:llm-obelisk-ext/chat";
-import {
-    askUserSubmit,
-    injectionSubmit,
-    recordOutputAwaitNext,
-    recordOutputSubmit,
-    sessionRenamedAwaitNext,
-    sessionRenamedSubmit,
-} from "obelisk-agent:stub-obelisk-ext/stub";
-import { recordOutputStub, sessionRenamedStub } from "obelisk-agent:stub-obelisk-stub/stub";
+import { append } from "obelisk-agent:db/sessions";
+import { askUserSubmit, injectionSubmit } from "obelisk-agent:stub-obelisk-ext/stub";
 import { Bash } from "../vendor/just-bash/src/bash.js";
 import * as obeliskPack from "../vendor/just-bash/src/obelisk-pack.js";
 import * as obeliskProgram from "../vendor/just-bash/src/obelisk-program.js";
@@ -49,6 +43,7 @@ import {
     elapsedMilliseconds,
     emptyReplyError,
     hasUserVisibleText,
+    publishedContentJson,
     interruptedError,
     llmErrorEvent,
     openingShellScript,
@@ -79,15 +74,11 @@ function exampleMounts(method, paramsJson) {
 }
 
 const DEFAULT_DESCRIPTOR_FFQN = "obelisk-control:agent/pack.describe";
-const SESSION_EVENTS_JOIN_SET = "session-events";
 // Uncached network-mount calls shared by all tool calls of one LLM step; user-typed shells are uncapped.
 const MOUNT_FETCH_BUDGET = { lists: 200, reads: 50 };
 // Raced against every wait for the user.
 const IDLE_TIMEOUT = { days: 7 };
 const SESSION_IDLE_ERROR = "session idle timeout: no interaction for 7 days";
-// Renames publish here instead, so a reader fetches the current name with one
-// bounded request instead of racing the mixed session-events stream.
-const SESSION_NAME_JOIN_SET = "session-name";
 // The operator-configured program whose registration gets wrapped with
 // chat.js's caller-aware subcommands (current/rename/create/watch).
 const CHAT_PROGRAM_FFQN = "obelisk-agent:programs/program.chat";
@@ -125,21 +116,23 @@ function errorMessage(e) {
     return e?.message ?? String(e);
 }
 
-// ----- notifications: self-stub each session event onto a durable join set -----
+// ----- notifications: append session events to the database -----
 
 class Notifications {
-    constructor() {
-        // Lazily created on first notify/rename. Creating it eagerly would
-        // change the replay history of existing sessions.
-        this.joinSet = null;
-        this.nameJoinSet = null;
+    constructor(sessionId) {
+        this.sessionId = sessionId;
         this.turnIndex = 0;
+        // Positions of the next event and LLM history entry: every row is keyed
+        // by its position, so a retried append inserts nothing twice.
+        this.seq = 0;
+        this.historyIndex = 0;
         // Buffered until flush(): a burst of events published back-to-back
         // (e.g. a shell turn's shell_output/agent_status/input_offered tail)
-        // lands as one durable record instead of one submit+stub+await round
-        // trip per event, so the composer isn't left waiting on several
-        // sequential commits before it can re-enable.
+        // lands as one append instead of one activity per event, so the
+        // composer isn't left waiting on several sequential commits before it
+        // can re-enable.
         this.pending = [];
+        this.pendingHistory = [];
         // Set by askUser inside bash on idle timeout; the session loop ends the session on it.
         this.idle = false;
     }
@@ -152,26 +145,30 @@ class Notifications {
         this.pending.push(event);
     }
 
-    // Publishes every buffered event as a single record-output call. Callers
-    // must flush right before any real blocking wait (takeUserEvent,
-    // callLlmWithUser's race loop, askUser) so the transcript is always
-    // up to date by the time the session goes idle waiting on the outside.
+    // An accepted LLM call: the messages it sent and the assistant reply.
+    recordHistory(deltaJson, contentJson) {
+        this.pendingHistory.push({ delta_json: deltaJson, content_json: contentJson });
+    }
+
+    // The number of accepted LLM calls, once flushed.
+    historyLength() {
+        return this.historyIndex + this.pendingHistory.length;
+    }
+
+    // Appends everything buffered in one call. Callers must flush right before
+    // any real blocking wait (takeUserEvent, callLlmWithUser's race loop,
+    // askUser) so the transcript is always up to date by the time the session
+    // goes idle waiting on the outside, and before each LLM call so the
+    // activity finds the whole history.
     flush() {
-        if (this.pending.length === 0) return;
-        if (!this.joinSet) this.joinSet = obelisk.createJoinSet({ name: SESSION_EVENTS_JOIN_SET });
+        if (this.pending.length === 0 && this.pendingHistory.length === 0) return;
         const events = this.pending;
+        const history = this.pendingHistory;
         this.pending = [];
-        const execId = recordOutputSubmit(this.joinSet);
-        recordOutputStub(execId, { ok: events });
-        // Semantically the right call (this join set is homogeneous, always
-        // `stub.record-output`), but currently indistinguishable in practice
-        // from the generic `joinSet.joinNext()`: Obelisk's JS workflow
-        // runtime proxies every `*-await-next` extension import to the same
-        // generic `join-next` host call.
-        recordOutputAwaitNext(this.joinSet);
-        if (this.joinSet.lastId !== execId) {
-            throw `unexpected session event response: ${this.joinSet.lastId}`;
-        }
+        this.pendingHistory = [];
+        append(this.sessionId, this.seq, events, this.historyIndex, history);
+        this.seq += events.length;
+        this.historyIndex += history.length;
     }
 
     humanInputRequested(executionId, question) {
@@ -182,26 +179,16 @@ class Notifications {
         this.notify({ human_input_resolved: { execution_id: executionId, turn_index: this.turnIndex, answer } });
     }
 
-    // A dedicated join set
-    // (not session-events) so a reader can fetch the current name with one
-    // bounded request instead of racing the mixed event stream.
+    // Written at once: the append also sets the session's name, which peers
+    // look sessions up by.
     sessionRenamed(name) {
-        if (!this.nameJoinSet) this.nameJoinSet = obelisk.createJoinSet({ name: SESSION_NAME_JOIN_SET });
-        const execId = sessionRenamedSubmit(this.nameJoinSet, name);
-        sessionRenamedStub(execId, { ok: { name } });
-        // Semantically the right call - see notify()'s comment above for why
-        // this is currently a no-op difference from joinNext() in practice.
-        const published = sessionRenamedAwaitNext(this.nameJoinSet);
-        if (this.nameJoinSet.lastId !== execId || published?.name !== name) {
-            throw `unexpected session rename response: ${this.nameJoinSet.lastId}`;
-        }
+        this.notify({ session_renamed: { name } });
+        this.flush();
     }
 
     // `agentLoop`'s `finally` calls this on every exit path.
     close() {
         try { this.flush(); } catch (_) { /* best-effort during cleanup */ }
-        if (this.joinSet) this.joinSet.close();
-        if (this.nameJoinSet) this.nameJoinSet.close();
     }
 }
 
@@ -428,15 +415,19 @@ function takeUserEvent(session, notifications) {
 
 // One LLM call raced against the user input offer; each injected event lands
 // after the request snapshot, so it reaches the model on the following turn.
-function callLlmWithUser(session, system, pendingMessages, historyIds, llm, bash, notifications) {
+function callLlmWithUser(session, system, pendingMessages, llm, bash, notifications) {
     let promptQueued = false;
     while (true) {
         notifications.flush();
         const requestMessageCount = pendingMessages.length;
         const deltaJson = JSON.stringify(pendingMessages);
         const startedAt = hostNowMs();
-        console.debug(`turn=${session.turnIndex} llm.completion submit (delta=${requestMessageCount}, history=${historyIds.length}, deltaJson.length=${deltaJson.length})`);
-        const completionId = completionSubmit(session.joinSet, system, deltaJson, BASH_TOOLS_JSON, llm.model, llm.effort, historyIds, llm.api);
+        const historyLength = notifications.historyLength();
+        console.debug(`turn=${session.turnIndex} llm.completion submit (delta=${requestMessageCount}, history=${historyLength}, deltaJson.length=${deltaJson.length})`);
+        const completionId = completionSubmit(
+            session.joinSet, system, deltaJson, BASH_TOOLS_JSON, llm.model, llm.effort,
+            notifications.sessionId, historyLength, llm.api,
+        );
 
         let completion;
         while (true) {
@@ -497,9 +488,9 @@ function callLlmWithUser(session, system, pendingMessages, historyIds, llm, bash
             kind: "reply",
             content,
             contentJson: reply.content_json,
+            deltaJson,
             durationMilliseconds: elapsedMilliseconds(startedAt, hostNowMs()),
             requestMessageCount,
-            completionId,
             promptQueued,
         };
     }
@@ -528,12 +519,12 @@ function dispatchBash(call, bash, notifications, turnIndex, step) {
 function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
     if (!systemPrompt) throw "system prompt is required";
 
-    const notifications = new Notifications();
+    const executionId = obelisk.executionIdCurrent();
+    const notifications = new Notifications(executionId);
     const bash = new Bash({ cwd: "/workspace", nowMs: hostNowMs, sleepMs: hostSleepMs });
 
     // A session created with a slug label (`chat create --name`) starts
     // already renamed; anything else arrives unnamed.
-    const executionId = obelisk.executionIdCurrent();
     const initialName = name || null;
     const config = loadSessionConfig(executionId, llm, initialName);
     const maxSteps = config.maxSteps;
@@ -550,7 +541,7 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
     const pendingMessages = pendingShell === null && prompt.trim() ? [userText(prompt.trim())] : [];
 
     notifications.notify({
-        session_started: { protocol_version: 12, prompt, backend: llm.model, effort: llm.effort, api: llm.api, system_prompt: system },
+        session_started: { protocol_version: 13, prompt, backend: llm.model, effort: llm.effort, api: llm.api, system_prompt: system },
     });
     // A session created with a slug label (`chat create --name`)
     // starts already renamed; anything else arrives unnamed.
@@ -564,7 +555,6 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
     let emptyReplyNudgedTurn = -1;
     let stepWarnedTurn = -1;
     let shouldCallLlm = pendingMessages.length > 0;
-    const historyIds = [];
     let agentSteps = 0;
     const session = openSession(turnIndex, notifications);
     // App reference trees mount lazily: registering them
@@ -615,7 +605,7 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
                 turnComplete = !shouldCallLlm;
             } else {
                 publishAgentStatus(notifications, true, turnIndex);
-                const outcome = callLlmWithUser(session, system, pendingMessages, historyIds, llm, bash, notifications);
+                const outcome = callLlmWithUser(session, system, pendingMessages, llm, bash, notifications);
                 if (outcome.kind === "failed") {
                     notifications.notify({ agent_error: llmErrorEvent(turnIndex, outcome.message) });
                     shouldCallLlm = false;
@@ -643,7 +633,7 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
                 const assistantCompletesTurn = calls.length === 0 && !outcome.promptQueued && !nudgeEmptyReply;
                 notifications.notify({
                     assistant_reply: {
-                        content_json: outcome.contentJson,
+                        content_json: publishedContentJson(outcome.content),
                         turn_index: turnIndex,
                         step: agentSteps,
                         duration_milliseconds: outcome.durationMilliseconds,
@@ -651,7 +641,7 @@ function agentLoop(prompt, systemPrompt, llm, descriptorWarnings, name) {
                     },
                 });
                 pendingMessages.splice(0, outcome.requestMessageCount);
-                historyIds.push(outcome.completionId);
+                notifications.recordHistory(outcome.deltaJson, outcome.contentJson);
 
                 if (calls.length > 0) {
                     const resultBlocks = [];

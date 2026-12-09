@@ -87,8 +87,9 @@ function fakeCloud(routes = {}) {
                 return { status: 200, body: '{"discarded":true}' };
             }
             if (section[0] === "config") {
-                const config = appConfig(body);
-                Object.assign(draft, { app_toml: body, policy: config.policy, cloud: config.cloud });
+                const { app_toml: text, files } = contentType === "application/json" ? JSON.parse(body) : { app_toml: body };
+                const config = appConfig(text);
+                Object.assign(draft, { app_toml: text, policy: config.policy, cloud: config.cloud, ...(files && { files }) });
             } else if (section[0] === "env") draft.env[section[1]] = JSON.parse(body).value;
             else if (section[0] === "deployment") draft.deployment_id = JSON.parse(body).deployment_id;
             return { status: 200, body: JSON.stringify(draft) };
@@ -111,8 +112,8 @@ function fakeCloud(routes = {}) {
         },
         get: (app, path) => respond(app, "GET", path, null, null),
         send: (app, method, path, contentType, body) => respond(app, method, path, contentType, body),
-        run(args, stdin, appToml, fillEnv) {
-            cloud.runs.push({ args, stdin, appToml, fillEnv });
+        run(args, stdin, appToml, appFiles, fillEnv) {
+            cloud.runs.push({ args, stdin, appToml, appFiles, fillEnv });
             return { stdout: "ok\n", stderr: "", exitCode: 0 };
         },
     };
@@ -219,7 +220,7 @@ test("provisioner commands forward args, policy and OBELISK_APP_NAME", () => {
     let out = run(i, "cloud app env set MODE prod", cloud);
     assert.equal(out.exitCode, 0, out.stderr);
     assert.deepEqual(cloud.runs[0], {
-        args: words("app env set MODE prod --app demo"), stdin: "", appToml: policy, fillEnv: null,
+        args: words("app env set MODE prod --app demo"), stdin: "", appToml: policy, appFiles: [], fillEnv: null,
     });
 });
 
@@ -969,6 +970,7 @@ test("cloud app pull writes app.toml and the active deployment", () => {
         "GET /v1/app-toml": { status: 200, body: 'app_name = "demo"\n' },
         "GET /v1/info": serverInfo({ deployment_id: "Dep_1", app_name: "demo" }),
         "GET /v1/deployments/Dep_1?include_generated_metadata=false": { deployment_toml: "# stored\n", files: [] },
+        "GET /api/v1/apps/demo": ok({ app_name: "demo", status: "running" }),
     });
     let out = api(i, "pull -o out", cloud);
     assert.equal(out.exitCode, 0, out.stderr);
@@ -1284,4 +1286,118 @@ test("the TOML editor preserves every unrelated byte", () => {
     assert.equal(prepared, fixture
         .replace('env_vars = ["ENV1", {key = "ENV2", value = "literal"}]\n', `$&content_digest = "${sha256("curl")}"\n`)
         .replace('location = "webhook/ui-api.js"\n', `$&${files}\ncontent_digest = "${sha256('import "./ui.js";')}"\n`));
+});
+
+// -- cloud integration files --
+
+const MIGRATIONS_POLICY = `app_name = "demo"
+[public_env]
+DATABASE_URL = {}
+[cloud.integrations.db]
+type = "sql"
+env = "DATABASE_URL"
+migrations = { dir = "./db//migrations/" }
+seed = { file = "seed.sql" }
+`;
+const MIGRATION_FILES = { "db/migrations/V1__init.sql": "CREATE TABLE t(id);", "seed.sql": "INSERT INTO t VALUES (1);" };
+
+function migrationsProject(i, dir = "/workspace") {
+    i.vfs.writeFile(`${dir}/app.toml`, MIGRATIONS_POLICY);
+    i.vfs.mkdirp(`${dir}/db/migrations/ignored`);
+    i.vfs.writeFile(`${dir}/db/migrations/V1__init.sql`, MIGRATION_FILES["db/migrations/V1__init.sql"]);
+    i.vfs.writeFile(`${dir}/seed.sql`, MIGRATION_FILES["seed.sql"]);
+}
+
+test("cloud app stage sends files referenced by integration settings with app.toml", () => {
+    const i = interp();
+    migrationsProject(i);
+    const cloud = fakeCloud({ "GET /api/v1/apps/demo": ok({ app_name: "demo", status: "running" }) });
+    const out = run(i, "cloud app stage", cloud);
+    assert.equal(out.exitCode, 0, out.stderr);
+    const config = cloud.draftRequests.find((request) => request.section[0] === "config");
+    assert.equal(config.contentType, "application/json");
+    assert.deepEqual(JSON.parse(config.body), { app_toml: MIGRATIONS_POLICY, files: MIGRATION_FILES });
+    // Without references app.toml stays TOML.
+    const plain = interp();
+    plain.vfs.writeFile("/workspace/app.toml", 'app_name = "demo"\n');
+    const other = fakeCloud({ "GET /api/v1/apps/demo": ok({ app_name: "demo", status: "running" }) });
+    assert.equal(run(plain, "cloud app stage", other).exitCode, 0);
+    assert.equal(other.draftRequests.find((request) => request.section[0] === "config").contentType, "application/toml");
+});
+
+test("cloud app push creates a missing app with its integration files", () => {
+    const i = interp();
+    migrationsProject(i);
+    i.vfs.writeFile("/workspace/deployment.toml", "");
+    const cloud = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
+    const out = run(i, "cloud app push --env DATABASE_URL=x", cloud);
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.deepEqual(JSON.parse(cloud.creates[0].body).files, MIGRATION_FILES);
+});
+
+test("integration file references are checked before contacting the cloud", () => {
+    for (const [reference, error] of [
+        ['{ dir = "../db" }', /`migrations.dir` must be a relative path without `..`/],
+        ['{ dir = "/db" }', /`migrations.dir` must be a relative path without `..`/],
+        ['{ dir = "missing" }', /Cannot read directory `missing`/],
+        ['{ file = "db" }', /`db` is not a regular file/],
+    ]) {
+        const i = interp();
+        migrationsProject(i);
+        i.vfs.writeFile("/workspace/app.toml", MIGRATIONS_POLICY.replace('{ dir = "./db//migrations/" }', reference));
+        i.vfs.writeFile("/workspace/deployment.toml", "");
+        const cloud = fakeCloud();
+        for (const command of ["cloud app stage --app demo", "cloud app push --app demo"]) {
+            const out = run(i, command, cloud);
+            assert.equal(out.exitCode, 1, command);
+            assert.match(out.stderr, error, command);
+        }
+        assert.deepEqual(cloud.calls, []);
+    }
+    const i = interp();
+    migrationsProject(i);
+    i.vfs.writeFile("/workspace/seed.sql", "x".repeat((1 << 20) + 1));
+    assert.match(run(i, "cloud app stage", fakeCloud()).stderr, /exceed 1048576 bytes/);
+});
+
+test("cloud app status passes integration files, or no config when a discovered one is unreadable", () => {
+    const i = interp();
+    migrationsProject(i);
+    const cloud = fakeCloud();
+    assert.equal(run(i, "cloud app status", cloud).exitCode, 0);
+    assert.deepEqual(cloud.runs[0].appFiles, Object.entries(MIGRATION_FILES));
+    assert.equal(cloud.runs[0].appToml, MIGRATIONS_POLICY);
+    i.vfs.remove("/workspace/seed.sql");
+    assert.equal(run(i, "cloud app status", cloud).exitCode, 0);
+    assert.deepEqual(cloud.runs[1], { args: words("app status --app demo"), stdin: "", appToml: null, appFiles: [], fillEnv: null });
+    assert.match(run(i, "cloud app status -a app.toml", cloud).stderr, /Cannot read `seed.sql`/);
+    assert.equal(cloud.runs.length, 2);
+});
+
+test("cloud app pull writes the applied integration files", () => {
+    const i = interp();
+    const cloud = fakeCloud({
+        "GET /v1/app-toml": { status: 200, body: MIGRATIONS_POLICY },
+        "GET /v1/info": serverInfo({ deployment_id: "Dep_1", app_name: "demo" }),
+        "GET /v1/deployments/Dep_1?include_generated_metadata=false": { deployment_toml: "", files: [] },
+        "GET /api/v1/apps/demo": ok({ app_name: "demo", status: "running", files: MIGRATION_FILES }),
+    });
+    let out = api(i, "pull -o out", cloud);
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(out.stderr, /Wrote out\/db\/migrations\/V1__init.sql\nWrote out\/seed.sql\n$/);
+    assert.equal(i.vfs.readFile("/workspace/out/db/migrations/V1__init.sql"), MIGRATION_FILES["db/migrations/V1__init.sql"]);
+    out = api(i, "pull -o out", cloud);
+    assert.equal(out.exitCode, 1);
+    assert.equal(api(i, "pull -o out -f", cloud).exitCode, 0);
+    for (const path of ["../x.sql", "/x.sql", "db/./x.sql", "db//x.sql"]) {
+        const bad = fakeCloud({
+            "GET /v1/app-toml": { status: 200, body: MIGRATIONS_POLICY },
+            "GET /v1/info": serverInfo({ deployment_id: "Dep_1", app_name: "demo" }),
+            "GET /v1/deployments/Dep_1?include_generated_metadata=false": { deployment_toml: "", files: [] },
+            "GET /api/v1/apps/demo": ok({ app_name: "demo", files: { [path]: "" } }),
+        });
+        out = api(interp(), "pull -o out", bad);
+        assert.equal(out.exitCode, 1, path);
+        assert.match(out.stderr, /Invalid integration file path/, path);
+    }
 });

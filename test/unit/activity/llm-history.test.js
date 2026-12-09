@@ -4,43 +4,33 @@ import { loadMessages } from "../../../src/activity/llm-history.js";
 
 const msg = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const reply = (text) => [{ type: "text", text }];
+const row = (idx, delta, content) => ({ idx, delta_json: JSON.stringify(delta), content_json: JSON.stringify(content) });
 
-function child(id, delta, content) {
-    return {
-        execution_id: id,
-        created: { version: 0, event: { created: { params: ["system", JSON.stringify(delta), "[]", "model", "", []] } } },
-        finished: { version: 2, event: { finished: { retval: { ok: { value: { reply: { content_json: JSON.stringify(content) } } } } } } },
-    };
-}
-
-test("reconstructs history from one batch request in call order", async () => {
+test("prepends the accepted exchanges with one query", async () => {
     const calls = [];
-    const rows = new Map([
-        ["a", child("a", [msg("first")], reply("one"))],
-        ["b", child("b", [msg("second")], reply("two"))],
-    ]);
-    const fetchJson = async (path, body) => {
-        calls.push({ path, body });
-        return body.execution_ids.map((id) => rows.get(id));
+    const queryImpl = async (sql, args) => {
+        calls.push(args);
+        return [row(0, [msg("first")], reply("one")), row(1, [msg("second")], reply("two"))];
     };
-
-    const messages = await loadMessages(["a", "b"], JSON.stringify([msg("third")]), fetchJson);
+    const messages = await loadMessages("E_1", 2, JSON.stringify([msg("third")]), queryImpl);
     assert.deepEqual(messages, [
         msg("first"), { role: "assistant", content: reply("one") },
         msg("second"), { role: "assistant", content: reply("two") },
         msg("third"),
     ]);
-    assert.deepEqual(calls, [{ path: "/v1/executions/events/batch", body: { execution_ids: ["a", "b"] } }]);
-});
-
-test("rejects a batch response that does not match the requested order", async () => {
-    const fetchJson = async () => [child("b", [], reply("two")), child("a", [], reply("one"))];
-    await assert.rejects(() => loadMessages(["a", "b"], "[]", fetchJson), /out of order at 0/);
+    assert.deepEqual(calls, [{ id: "E_1", length: 2 }]);
 });
 
 test("first call uses only its delta", async () => {
-    const messages = await loadMessages([], JSON.stringify([msg("hello")]), () => {
-        throw new Error("unexpected fetch");
+    const messages = await loadMessages("E_1", 0, JSON.stringify([msg("hello")]), () => {
+        throw new Error("unexpected query");
     });
     assert.deepEqual(messages, [msg("hello")]);
+});
+
+test("missing entries fail the call", async () => {
+    await assert.rejects(
+        loadMessages("E_1", 2, "[]", async () => [row(0, [], reply("one"))]),
+        (e) => e === "LLM history of E_1 has 1 of 2 entries",
+    );
 });
