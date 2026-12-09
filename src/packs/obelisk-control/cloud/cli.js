@@ -16,12 +16,12 @@ import { USER_SETS_SECRETS } from "./fill.js";
 import { appConfig, configForApp, configName, validateCloudAppName } from "./policy.js";
 import { draftArg, draftValues, humanOutput, renderSummary } from "./output.js";
 
-export default async function run(args, stdin, appToml, fillEnv) {
+export default async function run(args, stdin, appToml, appFiles, fillEnv) {
     const stderr = [];
     try {
         const parsed = parseArgs(args);
         const env = fillEnv ? Object.fromEntries(fillEnv) : null;
-        const { stdout = "", stderr: human = "" } = await execute(parsed, stdin, appToml ?? null, env);
+        const { stdout = "", stderr: human = "" } = await execute(parsed, stdin, appToml ?? null, Object.fromEntries(appFiles ?? []), env);
         return { stdout, stderr: stderr.join("") + human, exit_code: 0 };
     } catch (error) {
         if (error instanceof UsageError) {
@@ -82,7 +82,7 @@ function arity(rest, count) {
     if (rest.length > count) throw new UsageError(`unexpected argument '${rest[count]}' found`);
 }
 
-async function execute({ positionals, flags }, stdin, appToml, fillEnv) {
+async function execute({ positionals, flags }, stdin, appToml, appFiles, fillEnv) {
     const [group, ...rest] = positionals;
     const options = { verbose: flags["--verbose"] === true };
     const print = (value, summary) => {
@@ -110,7 +110,7 @@ async function execute({ positionals, flags }, stdin, appToml, fillEnv) {
         const limit = eventsLimit(flags);
         return print(await cloudRequest("GET", ["v1", "account", "events"], { ...options, query: { limit } }), { kind: "events" });
     }
-    if (group === "app") return appCommand(rest, flags, stdin, appToml, fillEnv, options, print);
+    if (group === "app") return appCommand(rest, flags, stdin, appToml, appFiles, fillEnv, options, print);
     throw new UsageError(`unrecognized subcommand '${positionals.join(" ")}'`);
 }
 
@@ -180,7 +180,7 @@ function draftKey(flags) {
     return key;
 }
 
-async function appCommand([action, ...rest], flags, stdin, appToml, fillEnv, options, print) {
+async function appCommand([action, ...rest], flags, stdin, appToml, appFiles, fillEnv, options, print) {
     const path = flags["-a"] ?? "app.toml";
     const explicit = flags["-a"] !== undefined;
     const config = appToml === null || (!POLICY_COMMANDS.includes(action) && explicit) ? null
@@ -199,7 +199,7 @@ async function appCommand([action, ...rest], flags, stdin, appToml, fillEnv, opt
         if (local) {
             let comparison = null;
             let error = null;
-            try { comparison = await compareConfig(name, local.text, options); }
+            try { comparison = await compareConfig(name, local.text, appFiles, options); }
             catch (e) { error = typeof e === "string" ? e : String(e?.message ?? e); }
             value.local_config = { path, comparison, error };
         }
@@ -291,7 +291,9 @@ function readableConfig(appToml, path) {
     try { return appConfig(appToml, path); } catch { return null; }
 }
 
-// PORT: cloud.rs's `compare_config`: the provisioner diffs `appToml` against staging.
-function compareConfig(name, appToml, options) {
-    return appRequest(name, "POST", ["config", "compare"], { ...options, toml: appToml });
+// PORT: cloud.rs's `compare_config`: the provisioner diffs `appToml` and its integration files
+// against staging; without files the body stays TOML for provisioners that predate them.
+function compareConfig(name, appToml, files, options) {
+    const body = Object.keys(files).length === 0 ? { toml: appToml } : { body: { app_toml: appToml, files } };
+    return appRequest(name, "POST", ["config", "compare"], { ...options, ...body });
 }

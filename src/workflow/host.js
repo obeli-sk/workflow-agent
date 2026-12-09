@@ -39,8 +39,8 @@ export function createCloud(cloud, obelisk) {
         }
     };
     return {
-        run(args, stdin, appToml, fillEnv) {
-            const output = plain(() => cloud.run(args, stdin, appToml, fillEnv));
+        run(args, stdin, appToml, appFiles, fillEnv) {
+            const output = plain(() => cloud.run(args, stdin, appToml, appFiles, fillEnv));
             return { stdout: output.stdout, stderr: output.stderr, exitCode: output.exit_code };
         },
         create: (body, commandId) => plain(() => cloud.create(body, commandId)),

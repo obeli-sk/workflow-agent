@@ -24,7 +24,7 @@ import { isCasNamespacedDigest } from "./fs.js";
 import { parseToml } from "../../../packs/obelisk-control/cloud/toml.js";
 import { draftArg, draftChanges, draftValues, endpoints, errorMessage, humanOutput, lifecycleOutcome, renderSummary } from "../../../packs/obelisk-control/cloud/output.js";
 import { applyRequest, explicitValues, initialValues, needsUserSecrets, remainingValues, STAGE_HINT, unsetOptional, userSuppliedPolicy, USER_SETS_SECRETS } from "../../../packs/obelisk-control/cloud/fill.js";
-import { appConfig, configForApp, validateCloudAppName } from "../../../packs/obelisk-control/cloud/policy.js";
+import { appConfig, configBody, configForApp, integrationFileRefs, MAX_INTEGRATION_FILES_BYTES, normalizeRelativePath, validateCloudAppName } from "../../../packs/obelisk-control/cloud/policy.js";
 import { appliedRevision } from "../../../packs/obelisk-control/cloud/client.js";
 
 const APP_POLICY_FILE = "app.toml";
@@ -103,7 +103,11 @@ function executeCloud(interp, args, stdin, cloud, out) {
         if (helpRequested(rest)) return done(out, cloudAppHelp);
         const app = appName(interp, globals.app);
         const api = { get: (path) => cloud.get(app, path) };
-        appPull({ interp, api, out }, rest.slice(2));
+        const opts = appPull({ interp, api, out }, rest.slice(2));
+        // Obelisk does not know the integration files; the applied configuration carries them.
+        const row = cloudValue(cloud.read(["v1", "apps", app]), globals, true);
+        if (row === null) throw `App ${app} not found`;
+        writeIntegrationFiles(interp, row, opts, out);
         return { ...out, exitCode: 0 };
     }
     if (group === "app" && sub === "push") {
@@ -152,6 +156,7 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     if (usesManifest && policy === null) throw "Staging a deployment manifest needs its app config: ./app.toml not found; pass --app-config";
     const prepared = usesManifest ? prepareManifest(interp, source) : null;
     const configured = policy === null ? null : appConfig(policy, configPath).appName;
+    const config = policy === null ? null : { text: policy, files: readIntegrationFiles(interp, policy, configPath) };
     const name = globals.app ?? exportedVar(interp, "OBELISK_APP_NAME") ?? configured;
     if (typeof name !== "string") throw "Set app_name in ./app.toml, --app or OBELISK_APP_NAME";
     // PORT: cloud.rs's `config_for_app`, checked before the app is created.
@@ -190,7 +195,7 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     // Stage edits draft `key` whichever revision it was opened on.
     const opened = cloudValue(cloud.read(["v1", "apps", name, "drafts", key]), globals, true)
         ?? cloudValue(cloud.openDraft(name, key, appliedRevision(current)), globals);
-    let { draft } = stageDraft(name, opened, policy, explicit, opts["--fill-non-interactive"] ? variables : null, cloud, globals);
+    let { draft } = stageDraft(name, opened, config, explicit, opts["--fill-non-interactive"] ? variables : null, cloud, globals);
     if (id !== null) draft = writeDraft(name, opened, ["deployment"], { deployment_id: id }, cloud, globals);
     if (globals.json) out.stdout += `${prettyJson(draft)}\n`;
     else {
@@ -200,14 +205,17 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     return { ...out, exitCode: 0 };
 }
 
+// `value` of the `config` section is `{ text, files }`: app.toml and its integration files.
 function writeDraft(app, draft, section, value, cloud, globals) {
-    const toml = section[0] === "config";
-    return cloudValue(cloud.draftRequest(app, draft.key, draft.draft_id, "PUT", section, toml ? "application/toml" : "application/json", toml ? value : JSON.stringify(value)), globals);
+    const { contentType, body } = section[0] === "config"
+        ? configBody(value.text, value.files)
+        : { contentType: "application/json", body: JSON.stringify(value) };
+    return cloudValue(cloud.draftRequest(app, draft.key, draft.draft_id, "PUT", section, contentType, body), globals);
 }
 
-function stageDraft(app, draft, policy, explicit, fillEnv, cloud, globals, log = () => {}) {
+function stageDraft(app, draft, config, explicit, fillEnv, cloud, globals, log = () => {}) {
     const target = draft;
-    if (policy !== null) draft = writeDraft(app, target, ["config"], policy, cloud, globals);
+    if (config !== null) draft = writeDraft(app, target, ["config"], config, cloud, globals);
     for (const { name, value } of explicit) draft = writeDraft(app, target, ["env", name], { value }, cloud, globals);
     if (fillEnv !== null) log("→ obelisk cloud app fill");
     const { report, pending } = remainingValues(draft, explicit, fillEnv);
@@ -331,6 +339,45 @@ function parsePolicy(text, path) {
     }
 }
 
+// PORT: app.rs's `read_integration_files`: the files that integration settings reference, keyed by
+// their path relative to app.toml. A directory contributes the regular files directly in it.
+function readIntegrationFiles(interp, text, configPath) {
+    const fail = (error) => {
+        throw withContext(`Invalid app config ${configPath}`, error);
+    };
+    let refs;
+    try {
+        refs = integrationFileRefs(text);
+    } catch (error) {
+        fail(error);
+    }
+    const dir = parentDir(interp.resolvePath(configPath));
+    const base = dir === "/" ? "" : dir;
+    const vfs = interp.vfs;
+    const regular = (resolved) => !vfs.isSymlink(resolved) && vfs.exists(resolved) && !vfs.isDir(resolved);
+    const paths = [];
+    for (const { path, dir } of refs) {
+        const resolved = `${base}/${path}`;
+        if (dir) {
+            if (!vfs.isDir(resolved)) fail(`Cannot read directory \`${path}\``);
+            for (const name of vfs.readdir(resolved)) if (regular(`${resolved}/${name}`)) paths.push(`${path}/${name}`);
+        } else {
+            if (!vfs.exists(resolved)) fail(`Cannot read \`${path}\``);
+            if (!regular(resolved)) fail(`\`${path}\` is not a regular file`);
+            paths.push(path);
+        }
+    }
+    const files = {};
+    let total = 0;
+    for (const path of paths) {
+        const content = vfs.readFile(`${base}/${path}`);
+        total += utf8Encode(content).length;
+        if (total > MAX_INTEGRATION_FILES_BYTES) fail(`Files referenced by cloud integrations exceed ${MAX_INTEGRATION_FILES_BYTES} bytes`);
+        files[path] = content;
+    }
+    return Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 function readPolicy(interp, path) {
     const resolved = interp.resolvePath(path);
     if (interp.vfs.exists(resolved) && !interp.vfs.isDir(resolved)) return interp.vfs.readFile(resolved);
@@ -356,10 +403,24 @@ function cloudRun(interp, args, stdin, cloud, globals, [group, sub]) {
     }
     const envApp = exportedVar(interp, "OBELISK_APP_NAME");
     if (group === "app" && sub !== "list" && globals.app === undefined && envApp !== undefined) forwarded.push("--app", envApp);
-    const policy = readPolicy(interp, appConfig ?? APP_POLICY_FILE);
+    let policy = readPolicy(interp, appConfig ?? APP_POLICY_FILE);
     if (appConfig !== null && policy === null) throw `Cannot read app config ${appConfig}: No such file or directory`;
+    // `status` compares app.toml and its integration files with the staged configuration.
+    let files = [];
+    if (group === "app" && sub === "status" && policy !== null) {
+        try {
+            files = Object.entries(readIntegrationFiles(interp, policy, appConfig ?? APP_POLICY_FILE));
+        } catch (error) {
+            // PORT: cloud.rs: status only reports a readable discovered ./app.toml, which still names the app.
+            if (appConfig !== null) throw error;
+            let configured;
+            try { configured = globals.app === undefined && envApp === undefined ? parseToml(policy).app_name : undefined; } catch { /* no app name */ }
+            if (typeof configured === "string") forwarded.push("--app", configured);
+            policy = null;
+        }
+    }
     const read = readEnv(interp, fill, env, policy);
-    const output = cloud.run(forwarded, input, policy, fill || read.length > 0 ? read : null);
+    const output = cloud.run(forwarded, input, policy, files, fill || read.length > 0 ? read : null);
     return { stdout: output.stdout, stderr: output.stderr, exitCode: output.exitCode };
 }
 
@@ -461,6 +522,7 @@ function cloudPush(interp, args, globals, cloud, out) {
     const env = opts["--env"] ?? [];
     const exported = readEnv(interp, fill, env, policy);
     const config = appConfig(policy, configPath);
+    const files = readIntegrationFiles(interp, policy, configPath);
     const variables = Object.fromEntries(exported);
     const explicit = explicitValues(env, variables);
     out.stderr += `Pushing ${name}\n`;
@@ -468,7 +530,10 @@ function cloudPush(interp, args, globals, cloud, out) {
     let initial = null;
     const { app: current, created } = ensureApp(name, cloud, globals, out, () => {
         initial = initialValues(name, userSuppliedPolicy(config), explicit, fill ? variables : null);
-        return { app_toml: configured === name ? policy : withAppName(policy, name), env: initial.env, secrets: initial.secrets };
+        const body = { app_toml: configured === name ? policy : withAppName(policy, name), env: initial.env, secrets: initial.secrets };
+        // Provisioners before integration files refuse the field.
+        if (Object.keys(files).length > 0) body.files = files;
+        return body;
     });
     out.stderr += `→ obelisk cloud app stage --draft ${draft}\n`;
     const opened = cloudValue(cloud.openDraft(name, draft, appliedRevision(current)), globals);
@@ -484,7 +549,7 @@ function cloudPush(interp, args, globals, cloud, out) {
     try {
         let filled = initial?.filled;
         if (!created) {
-            ({ draft: staged, filled } = stageDraft(name, opened, policy, explicit, fill ? variables : null, cloud, globals, (line) => { out.stderr += `${line}\n`; }));
+            ({ draft: staged, filled } = stageDraft(name, opened, { text: policy, files }, explicit, fill ? variables : null, cloud, globals, (line) => { out.stderr += `${line}\n`; }));
             const missing = draftValues(staged, "missing");
             const secrets = missing.filter((value) => value.startsWith("secret ")).map((value) => value.slice(7));
             if (secrets.length) throw needsUserSecrets(name, secrets);
@@ -1573,6 +1638,22 @@ function appPull(context, args) {
     interp.vfs.writeFile(writable(APP_POLICY_FILE), appToml);
     out.stderr += `Wrote ${display(APP_POLICY_FILE).slice(1, -1)} for app ${info.app_name}\n`;
     pullDeployment(context, info.deployment_id, opts);
+    return opts;
+}
+
+// PORT: cloud.rs's `write_integration_files`: the `files` of the applied configuration, next to app.toml.
+function writeIntegrationFiles(interp, app, opts, out) {
+    const files = app.files;
+    if (files === null || typeof files !== "object" || Array.isArray(files)) return;
+    const { display, writable } = pullTarget(interp, opts);
+    for (const [path, content] of Object.entries(files)) {
+        if (normalizeRelativePath(path) !== path) throw `Invalid integration file path \`${path}\``;
+        if (typeof content !== "string") throw `Integration file \`${path}\` is not text`;
+        const target = writable(path);
+        interp.vfs.mkdirp(parentDir(target));
+        interp.vfs.writeFile(target, content);
+        out.stderr += `Wrote ${display(path).slice(1, -1)}\n`;
+    }
 }
 
 function fetchFile(api, digest) {
@@ -2043,8 +2124,8 @@ Commands:
   execution   Manage executions through the selected app's API
   component   Inspect components
   admin       Perform operator-only destructive maintenance on the selected app
-  pull        Write the app's app.toml, active deployment.toml and source files (fetched on first read)
-                [-o|--output DIR] [-f|--force] [--include-generated-metadata]
+  pull        Write the app's app.toml, files its integration settings reference, active deployment.toml
+                and source files (fetched on first read) [-o|--output DIR] [-f|--force] [--include-generated-metadata]
   new         Create and start a bare app running an empty deployment, failing when the name exists; configure it with stage or push
                 [--command-id ID]
   status      Show the app's state, endpoints, Machine and API health, and your drafts [-a APP_CONFIG]
@@ -2068,6 +2149,10 @@ Commands:
 VALUES, supplied to a new, staged or deployed app:
       --env NAME[=VALUE]      Set an env var; a bare NAME reads the same-named exported variable
       --fill-non-interactive  Read the remaining declared env from same-named exported variables
+
+Cloud integration settings shaped \`{ dir = "..." }\` or \`{ file = "..." }\` reference files next to app.toml
+(relative, no \`..\`, at most 1 MiB in total, e.g. SQL migrations); stage and push send them with app.toml,
+status compares them and pull writes them back.
 
 Secret values are never accepted: \`new\` and \`push\` of an app that lacks a required secret fail;
 \`stage\` it instead and ask the user to set the secrets with their own CLI or the dashboard, then apply.

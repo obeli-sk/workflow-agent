@@ -45,8 +45,11 @@ interface cloud {
   // (`cloud app stage`) asks for same-named values, or those that bare
   // `--env NAME` reads; none otherwise. Secret values never pass through here.
 
+  // `app-files` are the files app.toml's integration settings reference, keyed by their path
+  // relative to app.toml; `app status` compares them along with `app-toml`.
+
   // Provisioner reads and draft edits; creation, lifecycle and app API calls run separately.
-  run: func(args: list<string>, stdin: string, app-toml: option<string>, fill-env: option<list<tuple<string, string>>>) -> result<command-output, string>;
+  run: func(args: list<string>, stdin: string, app-toml: option<string>, app-files: list<tuple<string, string>>, fill-env: option<list<tuple<string, string>>>) -> result<command-output, string>;
   // One app creation request with an immutable JSON body and a workflow-chosen Idempotency-Key.
   create: func(body: string, command-id: string) -> result<response, string>;
   // One PUT opening `draft` on `parent-revision`, or returning it unchanged; 412 when it has another parent.

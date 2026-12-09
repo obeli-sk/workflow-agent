@@ -518,3 +518,20 @@ test("tenant-read GETs a path on the app API", async () => {
     assert.deepEqual(await tenantRead("demo", "/v1/info"), { status: 200, body: JSON.stringify(serverInfo({ deployment_id: "Dep_1" })) });
     assert.equal((await tenantRead("demo", "/v1/missing")).status, 404);
 });
+
+test("app status compares app.toml with its integration files as JSON", async () => {
+    const requests = provisioner({
+        "GET /v1/apps/demo/status": { app: appRow({ revision: 3, applied_revision: 3 }), api_ready: true },
+        "GET /v1/apps/demo/drafts": { drafts: [], applied_revision: 3 },
+        "POST /v1/apps/demo/config/compare": { changes: [], revision: 3 },
+    });
+    const files = [["db/V1__init.sql", "CREATE TABLE t(id);"]];
+    assert.equal((await run(["app", "status"], "", POLICY, files)).exit_code, 0);
+    const compare = requests.find((request) => request.path === "/v1/apps/demo/config/compare");
+    assert.equal(compare.headers["content-type"], "application/json");
+    assert.deepEqual(JSON.parse(compare.body), { app_toml: POLICY, files: Object.fromEntries(files) });
+    await run(["app", "status"], "", POLICY, []);
+    const plain = requests.filter((request) => request.path === "/v1/apps/demo/config/compare").at(-1);
+    assert.equal(plain.headers["content-type"], "application/toml");
+    assert.equal(plain.body, POLICY);
+});
