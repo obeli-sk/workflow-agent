@@ -35,19 +35,32 @@ function historyEvents(history, ids) {
     }));
 }
 
+const ANTHROPIC_TOOL_TURN = [
+    { type: "thinking", thinking: "Need the page first.", signature: "sig_0" },
+    { type: "redacted_thinking", data: "opaque" },
+    { type: "text", text: "Fetching." },
+    { type: "tool_use", id: "call_1", name: "fetch_url", input: { url: "https://example.test/" } },
+];
+
+const CHAT_REASONING = [
+    { type: "reasoning.text", text: "Need the page first.", signature: "sig_0", id: "r_0", format: "anthropic-claude-v1", index: 0 },
+    { type: "reasoning.encrypted", data: "opaque", id: "r_1", format: "anthropic-claude-v1", index: 1 },
+];
+const RESPONSES_REASONING = { type: "reasoning", id: "rs_0", summary: [{ type: "summary_text", text: "Need the page." }], encrypted_content: "opaque" };
+
 // The provider's answer to request `n`: a tool call first, then text.
 const REPLIES = {
     "anthropic-messages": (n) => JSON.stringify(n === 0
-        ? { content: [{ type: "text", text: "Fetching." }, { type: "tool_use", id: "call_1", name: "fetch_url", input: { url: "https://example.test/" } }], stop_reason: "tool_use" }
-        : { content: [{ type: "text", text: `answer ${n}` }], stop_reason: "end_turn" }),
+        ? { content: ANTHROPIC_TOOL_TURN, stop_reason: "tool_use" }
+        : { content: [{ type: "thinking", thinking: "", signature: `sig_${n}` }, { type: "text", text: `answer ${n}` }], stop_reason: "end_turn" }),
     "openai-chat-completions": (n) => JSON.stringify({
         choices: [n === 0
-            ? { message: { content: "Fetching.", tool_calls: [{ id: "call_1", type: "function", function: { name: "fetch_url", arguments: "{\"url\":\"https://example.test/\"}" } }] }, finish_reason: "tool_calls" }
+            ? { message: { content: "Fetching.", reasoning: "Need the page first.", reasoning_details: CHAT_REASONING, tool_calls: [{ id: "call_1", type: "function", function: { name: "fetch_url", arguments: "{\"url\":\"https://example.test/\"}" } }] }, finish_reason: "tool_calls" }
             : { message: { content: `answer ${n}` }, finish_reason: "stop" }],
     }),
     "openai-responses": (n) => {
         const items = n === 0
-            ? [{ type: "message", content: [{ type: "output_text", text: "Fetching." }] }, { type: "function_call", call_id: "call_1", name: "fetch_url", arguments: "{\"url\":\"https://example.test/\"}" }]
+            ? [RESPONSES_REASONING, { type: "message", content: [{ type: "output_text", text: "Fetching." }] }, { type: "function_call", call_id: "call_1", name: "fetch_url", arguments: "{\"url\":\"https://example.test/\"}" }]
             : [{ type: "message", content: [{ type: "output_text", text: `answer ${n}` }] }];
         const events = [
             ...items.map((item) => ({ type: "response.output_item.done", item })),
@@ -134,4 +147,52 @@ test("anthropic-messages: breakpoints on the system prompt and the end of the co
         assert.deepEqual(marked, [[lastMessage, body.messages[lastMessage].content.length - 1]]);
         assert.deepEqual(body.messages[lastMessage].content.at(-1).cache_control, { type: "ephemeral" });
     }
+});
+
+test("anthropic-messages: thinking blocks go back unchanged with the reply", async () => {
+    const [, second] = await converse("anthropic-messages");
+    assert.deepEqual(second.messages[1], { role: "assistant", content: ANTHROPIC_TOOL_TURN });
+});
+
+test("openai-chat-completions: reasoning_details go back unchanged on the assistant message", async () => {
+    const [, second] = await converse("openai-chat-completions");
+    const assistant = second.messages.find((message) => message.role === "assistant");
+    assert.deepEqual(assistant.reasoning_details, CHAT_REASONING);
+    assert.equal(assistant.reasoning, undefined);
+});
+
+test("openai-responses: reasoning items go back unchanged, in the order returned", async () => {
+    const [, second] = await converse("openai-responses");
+    assert.deepEqual(second.input.slice(1, 4).map((item) => item.type), ["reasoning", "message", "function_call"]);
+    assert.deepEqual(second.input[1], RESPONSES_REASONING);
+});
+
+test("reasoning stored by another API is not sent to anthropic-messages", async () => {
+    // A history row written by the Responses adapter, replayed to Anthropic.
+    const bodies = [];
+    const keys = ["AGENT_MODELS", "LLM_BASE_URL"];
+    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+    const previousFetch = globalThis.fetch;
+    process.env.AGENT_MODELS = JSON.stringify([{ id: "test-model", api_type: "anthropic-messages" }]);
+    process.env.LLM_BASE_URL = "http://llm.test/v1";
+    globalThis.fetch = async (url, init) => {
+        if (url.endsWith("/models")) return response(404, "");
+        bodies.push(JSON.parse(init.body));
+        return response(200, REPLIES["anthropic-messages"](1));
+    };
+    try {
+        const delta = [
+            user("fetch the page"),
+            { role: "assistant", content: [{ type: "openai_reasoning", item: RESPONSES_REASONING }, { type: "openai_reasoning_details", details: CHAT_REASONING }, { type: "text", text: "Done." }] },
+            user("thanks"),
+        ];
+        await completion(SYSTEM, JSON.stringify(delta), TOOLS, "test-model", "", [], "anthropic-messages");
+    } finally {
+        globalThis.fetch = previousFetch;
+        for (const key of keys) {
+            if (previous[key] === undefined) delete process.env[key];
+            else process.env[key] = previous[key];
+        }
+    }
+    assert.deepEqual(bodies[0].messages[1], { role: "assistant", content: [{ type: "text", text: "Done." }] });
 });
