@@ -65,12 +65,10 @@ function parse(stdin, args) {
 }
 
 function createBody(rest) {
-    const usage = "usage: browser session create [--ttl SECONDS] [--debug] [--user-agent UA]";
+    const usage = "usage: browser session create [--ttl SECONDS] [--user-agent UA]";
     const body = {};
     for (let i = 0; i < rest.length; i++) {
-        if (rest[i] === "--debug") {
-            body.target = "debug";
-        } else if (rest[i] === "--ttl" && /^[1-9][0-9]*$/.test(rest[i + 1] ?? "") && Number(rest[i + 1]) <= 0xffffffff) {
+        if (rest[i] === "--ttl" && /^[1-9][0-9]*$/.test(rest[i + 1] ?? "") && Number(rest[i + 1]) <= 0xffffffff) {
             body.ttl_s = Number(rest[++i]);
         } else if (rest[i] === "--user-agent" && rest[i + 1]?.trim()) {
             body.user_agent = rest[++i];
@@ -93,7 +91,7 @@ function output(stdout, exit_code = 0, stderr = "") {
 function help() {
     return `Usage:
   browser session list                     Open sessions across runs as JSON, oldest first
-  browser session create [--ttl SECONDS] [--debug] [--user-agent UA]
+  browser session create [--ttl SECONDS] [--user-agent UA]
                                            Print only the new session id
   browser session status ID                Print JSON status, including expires_at
   browser session log ID [--after SEQ]     Print what the session loaded, was denied and ran
@@ -106,10 +104,6 @@ Example:
   {"steps":[{"op":"goto","url":"https://app.example.com"},{"op":"content","format":"markdown"}]}
   JSON
   browser session drop "$session"
-
-Debug sessions (--debug) load only this app's loopback debug server,
-${process.env["DEBUG_BASE_URL"]?.trim() || "http://127.0.0.1:9092"}, which serves this agent's own UI; normal sessions
-never reach it.
 
 Step ops:
   goto {url}, click {locator}, fill {locator,value,sensitive?},

@@ -11,7 +11,7 @@ test("browser session lifecycle and step errors through HTTP", async (t) => {
         requests.push({ path: req.url, method: req.method, headers: req.headers, body: text && JSON.parse(text) });
         res.setHeader("content-type", "application/json");
         if (req.url === "/v1/sessions" && req.method === "GET") {
-            res.end(JSON.stringify({ sessions: [{ id: "abc123", target: "debug" }] }));
+            res.end(JSON.stringify({ sessions: [{ id: "abc123" }] }));
         } else if (req.url.startsWith("/v1/sessions/abc123/log")) {
             res.end(JSON.stringify({ state: "open", entries: [{ seq: 3, kind: "request" }], dropped: 0 }));
         } else if (req.url === "/v1/sessions") {
@@ -63,8 +63,8 @@ test("browser session lifecycle and step errors through HTTP", async (t) => {
     const listed = await browser("", ["session", "list"]);
     assert.equal(JSON.parse(listed.stdout).sessions[0].id, "abc123");
     assert.equal(requests[6].method, "GET");
-    await browser("", ["session", "create", "--debug", "--user-agent", "Agent/1", "--ttl", "60"]);
-    assert.deepEqual(requests[7].body, { target: "debug", user_agent: "Agent/1", ttl_s: 60 });
+    await browser("", ["session", "create", "--user-agent", "Agent/1", "--ttl", "60"]);
+    assert.deepEqual(requests[7].body, { user_agent: "Agent/1", ttl_s: 60 });
     const log = await browser("", ["session", "log", "abc123", "--after", "2"]);
     assert.equal(JSON.parse(log.stdout).entries[0].seq, 3);
     assert.equal(requests[8].path, "/v1/sessions/abc123/log?after=2");
@@ -76,7 +76,7 @@ test("browser session lifecycle and step errors through HTTP", async (t) => {
         ["broken", ["steps", "abc123"]],
         ['{"steps":[],"other":true}', ["steps", "abc123"]],
         ["{}", ["steps", "abc123"]],
-        ["", ["session", "create", "--target", "debug"]],
+        ["", ["session", "create", "--unknown"]],
         ["", ["session", "log", "abc123", "--after", "x"]],
         ["", ["session", "list", "extra"]],
     ]) {

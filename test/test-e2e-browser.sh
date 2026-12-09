@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 
 # End-to-end coverage for the `browser` command against obelisknet-local's real browser service:
-# a debug session loads the agent's own UI from the debug server, and normal sessions are refused
-# because app.toml has no allowed_host entry for them.
+# a normal session can run DOM steps and rejects both loopback and an unlisted host.
 # Needs obelisknet-local, which is built for x86_64 Linux only; skipped elsewhere unless CI is set.
 
 set -euo pipefail
@@ -22,14 +21,24 @@ BROWSER_PORT=28097
 e2e_init "browser-e2e" "$API_PORT" "$UI_PORT" "e2e-browser-token"
 export OBELISK_API_URL="$E2E_API_URL"
 export BROWSER_URL="http://127.0.0.1:${BROWSER_PORT}"
-DEBUG_URL="http://${OBELISK__HTTP_SERVER__DEBUG__LISTENING_ADDR}/"
+UI_URL="http://127.0.0.1:${UI_PORT}/"
 
-# server.toml on this suite's ports: obelisknet-local reads the debug server's address from it, and
-# obelisk sends the execution ID header only to its integration origins (not settable by env).
+# server.toml on this suite's ports: obelisk sends the execution ID header only to its integration
+# origins (not settable by env).
 export E2E_SERVER_CONFIG="$E2E_TMP/server.toml"
-sed -e "s|127.0.0.1:9092|${OBELISK__HTTP_SERVER__DEBUG__LISTENING_ADDR}|" \
-    -e "s|127.0.0.1:9195|127.0.0.1:${BROWSER_PORT}|" "$ROOT/server.toml" > "$E2E_SERVER_CONFIG"
-obelisknet-local browser --app "$ROOT/app.toml" --server-config "$E2E_SERVER_CONFIG" \
+sed -e "s|127.0.0.1:9195|127.0.0.1:${BROWSER_PORT}|" "$ROOT/server.toml" > "$E2E_SERVER_CONFIG"
+# Enable the browser and allowlist the loopback UI to check that network policy still blocks it.
+cp "$ROOT/app.toml" "$E2E_TMP/app.toml"
+cat >> "$E2E_TMP/app.toml" <<EOF
+
+[cloud.integrations.browser]
+type = "browser"
+env = "BROWSER_URL"
+[[cloud.integrations.browser.allowed_host]]
+url_prefix = "$UI_URL"
+methods = ["GET"]
+EOF
+obelisknet-local browser --app "$E2E_TMP/app.toml" --server-config "$E2E_SERVER_CONFIG" \
     --listen "127.0.0.1:${BROWSER_PORT}" --obelisk-api "$E2E_API_URL" \
     > "$E2E_TMP/browser.log" 2>&1 &
 E2E_BROWSER_PID=$!
@@ -61,12 +70,17 @@ SESSION_ID="$("$OBELISK" generate execution-id)"
 INJECTION_ID="$(e2e_take_offer "$SESSION_ID")"
 
 SCRIPT="$(cat <<EOF
-debug=\$(browser session create --debug --ttl 120)
-browser steps "\$debug" <<'JSON'
-{"steps":[{"op":"goto","url":"$DEBUG_URL"}]}
+session=\$(browser session create --ttl 120) || exit 1
+browser steps "\$session" <<'JSON' || exit 1
+{"steps":[{"op":"evaluate","expression":"document.createElement('p').tagName"}]}
 JSON
-browser session drop "\$debug" >/dev/null
-browser session create --ttl 120 2>&1 || echo normal-refused
+browser steps "\$session" <<'JSON'
+{"steps":[{"op":"goto","url":"$UI_URL"}]}
+JSON
+browser steps "\$session" <<'JSON' && exit 1
+{"steps":[{"op":"goto","url":"http://example.invalid/"}]}
+JSON
+browser session drop "\$session" >/dev/null
 EOF
 )"
 curl --fail --silent --show-error \
@@ -81,21 +95,22 @@ e2e_wait_until projection_check "$SESSION_ID" check-shell-event-done shell-brows
     exit 1
 }
 OUT="$(node test/e2e-json.js shell-event-stdout shell-browser <<<"$PROJECTION")"
-expect_out() {
-    [[ "$OUT" == *"$1"* ]] || {
-        echo "expected '$1' in the browser script output:" >&2
-        echo "$OUT" >&2
-        echo "stderr:" >&2
-        node test/e2e-json.js shell-event-stderr shell-browser <<<"$PROJECTION" >&2
-        echo "browser service log:" >&2
-        cat "$E2E_TMP/browser.log" >&2
-        exit 1
-    }
-}
-expect_out '"title": "obelisk-agent"'
-expect_out "No allowed_host entry for normal sessions"
-expect_out normal-refused
-echo ">>> browser E2E PASS: debug session loaded the agent UI, normal sessions are refused without allowed_host"
+if ! jq -es --arg ui_host "127.0.0.1:${UI_PORT}" '
+    length == 3
+    and .[0].results == [{op: "evaluate", value: "P"}]
+    and (.[1].denied_hosts | index($ui_host)) != null
+    and (.[2].denied_requests | index("GET http://example.invalid/")) != null
+    and .[2].results[0].error != null
+' <<<"$OUT" >/dev/null; then
+    echo "unexpected browser script output:" >&2
+    echo "$OUT" >&2
+    echo "stderr:" >&2
+    node test/e2e-json.js shell-event-stderr shell-browser <<<"$PROJECTION" >&2
+    echo "browser service log:" >&2
+    cat "$E2E_TMP/browser.log" >&2
+    exit 1
+fi
+echo ">>> browser E2E PASS: the session ran a DOM step and both network destinations were blocked"
 
 "$OBELISK" execution cancel --api-url "$E2E_API_URL" "$SESSION_ID" >/dev/null || true
 echo ">>> browser E2E SUITE PASS"

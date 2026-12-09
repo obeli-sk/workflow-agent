@@ -127,7 +127,7 @@ just serve
 
 Open http://localhost:9091. `just serve` uses `obelisk server run --dev` to
 start the private `internal` server on localhost without credentials, and the
-local browser service when available (see [Browser control](#browser-control)).
+local browser service when configured (see [Browser control](#browser-control)).
 
 It also runs `obelisknet-local sql` (from
 [obelisknet-local](https://github.com/obeli-sk/obelisknet-local), provided by
@@ -286,18 +286,17 @@ The `browser` integration in `app.toml` gives sessions a `browser` command for
 headless browser sessions (Lightpanda). The cloud supplies `BROWSER_URL`; up to
 two 128 MB sessions run at once on the 512 MB Machine.
 
-Out of the box, only debug sessions work. They load the app's loopback `debug`
-server, which serves the agent's own UI, so the agent can inspect how it
-renders. The UI's CDN assets are denied there, so messages render as plain
-text. To browse other sites, add a `[[cloud.integrations.browser.allowed_host]]`
-entry for each page, login and asset host you need (with `methods`, and
-optionally `request_url_regex`), and apply the app configuration. When enabled,
-the system prompt includes browser usage, session lifecycle, host policy and
-failure recovery guidance.
+Browser control is off by default. To enable it, uncomment
+`[cloud.integrations.browser]` and its settings in `app.toml`, then configure a
+`[[cloud.integrations.browser.allowed_host]]` entry for each page, login and
+asset host you need. Each entry requires `methods` and can include
+`request_url_regex`. Apply the updated app configuration in the cloud or restart
+`just serve` locally. When enabled, the system prompt includes browser usage,
+session lifecycle, host policy and failure recovery guidance.
 
 ```sh
 browser session list                          # open sessions and the executions that created them
-session=$(browser session create --ttl 600)   # --debug for the agent's own UI
+session=$(browser session create --ttl 600)
 browser steps "$session" <<'JSON'
 {"steps":[
   {"op":"goto","url":"https://app.example.com"},
@@ -325,13 +324,11 @@ Sessions end on expiry, restart, crash or memory exhaustion. Create a new one
 explicitly when needed. Lightpanda supports DOM interaction, HTML and Markdown,
 but has no screenshots. The agent operates within the configured host policy.
 
-Locally, `just serve` starts
+With the integration configured, `just serve` starts
 [obelisknet-local](https://github.com/obeli-sk/obelisknet-local), the cloud's
 browser service with the same Lightpanda release, when it is on `PATH` (the dev
 shell provides it on x86_64 Linux) and `BROWSER_URL` is unset. Bubblewrap needs
-unprivileged user namespaces. `server.toml`
-serves the `debug` server on `127.0.0.1:9092`, which the service reads as the
-only destination of debug sessions, and adds the calling execution's ID to
+unprivileged user namespaces. `server.toml` adds the calling execution's ID to
 requests to the service. Export the same `OBELISK_API_TOKEN` to the server
 and the service to see denied requests as system events.
 
