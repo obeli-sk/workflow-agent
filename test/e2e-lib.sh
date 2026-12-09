@@ -58,7 +58,6 @@ e2e_init() {
     export OBELISK__HTTP_SERVER__INTERNAL__LISTENING_ADDR="127.0.0.1:${ui_port}"
     # OBELISK_UI_URL is a required internal webui-url source, so the Web UI must listen.
     export OBELISK__WEBUI__LISTENING_ADDR="127.0.0.1:$((api_port + 200))"
-    export OBELISK__HTTP_SERVER__DEBUG__LISTENING_ADDR="127.0.0.1:$((api_port + 400))"
     export OBELISK__DATABASE__SQLITE__DIRECTORY="${E2E_TMP}/obelisk-sqlite"
     # A fresh session database on its own port (scripts/with-sql.sh).
     unset DATABASE_URL LOCAL_SQL

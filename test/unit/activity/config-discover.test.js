@@ -4,7 +4,7 @@ import discover from "../../../src/activity/config-discover.js";
 
 // Isolate each test from whatever the real environment (or a prior test)
 // left behind; config-discover.js reads these lazily on every call.
-const ENV_KEYS = ["MAX_STEPS", "PROGRAMS_JSON", "APPS_JSON", "OBELISK_VERSION", "APP_NAME", "BROWSER_URL", "EMAIL_URL", "DEBUG_BASE_URL"];
+const ENV_KEYS = ["MAX_STEPS", "PROGRAMS_JSON", "APPS_JSON", "OBELISK_VERSION", "APP_NAME", "BROWSER_URL", "EMAIL_URL"];
 
 function withEnv(overrides, fn) {
     const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
@@ -56,9 +56,6 @@ test("browser registration follows BROWSER_URL, including registry overrides", a
     const explicit = await withEnv({ BROWSER_URL: "http://127.0.0.1:9195", PROGRAMS_JSON: JSON.stringify([browser]) }, () => discover("E_1", "", "", null));
     assert.deepEqual(explicit.programs, [browser]);
     assert.ok(explicit.prompt_tail.includes("# Browser control"));
-    assert.ok(!explicit.prompt_tail.includes("--debug"));
-    const debug = await withEnv({ BROWSER_URL: "http://127.0.0.1:9195", DEBUG_BASE_URL: "http://127.0.0.1:9092/" }, () => discover("E_1", "", "", null));
-    assert.ok(debug.prompt_tail.includes("debug server at http://127.0.0.1:9092/."));
 });
 
 test("email registration follows EMAIL_URL", async () => {

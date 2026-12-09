@@ -1,7 +1,3 @@
-# Local runs: the cloud's loopback `debug` server, which serves the UI to debug browser sessions.
-[http_server.debug]
-listening_addr = "127.0.0.1:9092"
-
 # Requests to the local browser service (obelisknet-local) carry the calling execution's ID.
 [integrations]
 origins = ["http://127.0.0.1:9195"]
