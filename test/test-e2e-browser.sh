@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# End-to-end coverage for the `browser` command against obelisknet-local's real browser service:
+# End-to-end coverage for the `browser` command against the real browser service of `obelisknet-local serve`:
 # a normal session can run DOM steps and rejects both loopback and an unlisted host.
 # Needs obelisknet-local, which is built for x86_64 Linux only; skipped elsewhere unless CI is set.
 
@@ -20,7 +20,6 @@ UI_PORT=28096
 BROWSER_PORT=28097
 e2e_init "browser-e2e" "$API_PORT" "$UI_PORT" "e2e-browser-token"
 export OBELISK_API_URL="$E2E_API_URL"
-export BROWSER_URL="http://127.0.0.1:${BROWSER_PORT}"
 UI_URL="http://127.0.0.1:${UI_PORT}/"
 
 # server.toml on this suite's ports: obelisk sends the execution ID header only to its integration
@@ -29,6 +28,7 @@ export E2E_SERVER_CONFIG="$E2E_TMP/server.toml"
 sed -e "s|127.0.0.1:9195|127.0.0.1:${BROWSER_PORT}|" "$ROOT/server.toml" > "$E2E_SERVER_CONFIG"
 # Enable the browser and allowlist the loopback UI to check that network policy still blocks it.
 cp "$ROOT/app.toml" "$E2E_TMP/app.toml"
+ln -s "$ROOT/migrations" "$E2E_TMP/migrations"  # app.toml's relative migrations dir
 cat >> "$E2E_TMP/app.toml" <<EOF
 
 [cloud.integrations.browser]
@@ -38,18 +38,8 @@ env = "BROWSER_URL"
 url_prefix = "$UI_URL"
 methods = ["GET"]
 EOF
-obelisknet-local browser --app "$E2E_TMP/app.toml" --server-config "$E2E_SERVER_CONFIG" \
-    --listen "127.0.0.1:${BROWSER_PORT}" --obelisk-api "$E2E_API_URL" \
-    > "$E2E_TMP/browser.log" 2>&1 &
-E2E_BROWSER_PID=$!
-cleanup() {
-    kill "$E2E_BROWSER_PID" 2>/dev/null || true
-    e2e_cleanup
-}
-trap cleanup EXIT
-browser_listening() { curl --silent --output /dev/null "$BROWSER_URL/v1/sessions"; }
-e2e_wait_until browser_listening || { echo "browser service did not start: $(cat "$E2E_TMP/browser.log")" >&2; exit 1; }
-
+export E2E_APP_CONFIG="$E2E_TMP/app.toml"
+export OBELISKNET_BROWSER_LISTEN="127.0.0.1:${BROWSER_PORT}"
 e2e_start_server
 
 RUN_FFQN="obelisk-agent:workflow/workflow.run-cancellable"
@@ -90,8 +80,8 @@ curl --fail --silent --show-error \
 
 e2e_wait_until projection_check "$SESSION_ID" check-shell-event-done shell-browser || {
     echo "browser script did not finish: $PROJECTION" >&2
-    echo "browser service log:" >&2
-    cat "$E2E_TMP/browser.log" >&2
+    echo "obelisknet-local log:" >&2
+    grep obelisknet_local "$E2E_TMP/server.log" >&2 || true
     exit 1
 }
 OUT="$(node test/e2e-json.js shell-event-stdout shell-browser <<<"$PROJECTION")"
@@ -106,8 +96,8 @@ if ! jq -es --arg ui_host "127.0.0.1:${UI_PORT}" '
     echo "$OUT" >&2
     echo "stderr:" >&2
     node test/e2e-json.js shell-event-stderr shell-browser <<<"$PROJECTION" >&2
-    echo "browser service log:" >&2
-    cat "$E2E_TMP/browser.log" >&2
+    echo "obelisknet-local log:" >&2
+    grep obelisknet_local "$E2E_TMP/server.log" >&2 || true
     exit 1
 fi
 echo ">>> browser E2E PASS: the session ran a DOM step and both network destinations were blocked"

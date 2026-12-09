@@ -23,8 +23,7 @@ UI_PORT=28094
 LLM_PORT=28095
 e2e_init "interrupt-e2e" "$API_PORT" "$UI_PORT" "e2e-interrupt-token"
 export OBELISK_API_URL="$E2E_API_URL"
-export AGENT_MODELS='[{"id":"fake","label":"Fake","api_type":"openai-chat-completions"},{"id":"fake-loop","label":"Fake Loop","api_type":"openai-chat-completions"}]'
-export LLM_BASE_URL="http://127.0.0.1:${LLM_PORT}/v1"
+export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:${LLM_PORT}/v1"
 
 node test/e2e-llm-server.mjs "$LLM_PORT" >"$E2E_TMP/llm.log" 2>&1 &
 E2E_LLM_PID=$!

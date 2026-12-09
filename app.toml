@@ -9,7 +9,7 @@ llm = { type = "llm", env = "LLM_BASE_URL" }
 email = { type = "email", env = "EMAIL_URL" }
 
 # The session database in the cloud, migrated before the app starts. Locally
-# `just serve` runs `obelisknet-local sql`, which serves the same migrations.
+# `just serve` runs `obelisknet-local serve`, which serves the same migrations.
 [cloud.integrations.db]
 type = "sql"
 env = "DATABASE_URL"
@@ -25,7 +25,6 @@ migrations = { dir = "migrations" }
 # methods = ["GET", "POST"]
 
 [secrets]
-LLM_API_KEY = { optional = true }
 # The agent's own Obelisk server, accessed e.g. by the UI to get execution state.
 OBELISK_API_TOKEN = { type = "internal" }
 # Optional: ObeliskNet token enabling `obelisk cloud` in the shell.
@@ -39,7 +38,6 @@ MAX_STEPS = { optional = true }
 PROGRAMS_JSON = { optional = true }
 APPS_JSON = { optional = true }
 OBELISK_API_URL = { type = "internal", source = "api-url" }
-AGENT_MODELS = { optional = true }
 EXAMPLES_URL = { optional = true }
 BROWSER_URL = { optional = true }
 DATABASE_URL = {}
@@ -195,16 +193,12 @@ methods = ["GET"]
 url_prefix = "${EXAMPLES_URL:-https://obeli.sk}/"
 methods = ["GET"]
 
-# LLM server
+# The LLM integration (`obelisknet-local serve` when local), which holds the provider key.
 [[outbound_http.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/models$"
-secrets = ["LLM_API_KEY"]
-replace_in = ["headers"]
+url_regex_suffix = "/models$"
 [[outbound_http.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["POST"]
-url_regex_suffix = "(/[^/]+)*/(messages|chat/completions|responses)$"
-secrets = ["LLM_API_KEY"]
-replace_in = ["headers"]
+url_regex_suffix = "/(messages|chat/completions|responses)$"

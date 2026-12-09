@@ -9,7 +9,7 @@ OUTPUT_DIR="$(realpath -m "${1:-/tmp/workflow-agent-replay-benchmark}")"
 mkdir -p "$OUTPUT_DIR"
 e2e_init replay-benchmark "${BENCH_API_PORT:-15005}" "${BENCH_UI_PORT:-19090}" replay-benchmark
 export OBELISK_API_URL="$E2E_API_URL"
-export AGENT_MODELS='[]' DOCS_URLS_JSON='[]' PROGRAMS_JSON='[]'
+export DOCS_URLS_JSON='[]' PROGRAMS_JSON='[]'
 export OBELISK_JS_RUNTIME=v8
 e2e_start_server
 SESSION_ID="$("$OBELISK" generate execution-id)"
@@ -71,7 +71,7 @@ wait_for_offer
 "$OBELISK" execution pause --api-url "$E2E_API_URL" "$SESSION_ID"
 
 stop_server() {
-    kill -SIGTERM "$E2E_SERVER_PID"  # with-sql.sh ignores SIGINT (see e2e_cleanup)
+    kill -SIGTERM "$E2E_SERVER_PID"  # with-integrations.sh ignores SIGINT (see e2e_cleanup)
     wait "$E2E_SERVER_PID" || true
     E2E_SERVER_PID=''
 }

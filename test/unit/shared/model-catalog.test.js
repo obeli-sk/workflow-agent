@@ -4,21 +4,16 @@ import { loadModelCatalog, resolveModel } from "../../../src/shared/model-catalo
 import completion from "../../../src/activity/llm-chat.js";
 import { loadModels } from "../../../src/webhook/lib/models.js";
 
-async function withEndpoint(catalog, fetcher, run, baseUrl = "http://llm.test/v1/") {
-    const keys = ["AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY"];
-    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+async function withEndpoint(fetcher, run, baseUrl = "http://llm.test/v1/") {
+    const previous = process.env.LLM_BASE_URL;
     const previousFetch = globalThis.fetch;
-    process.env.AGENT_MODELS = catalog;
     process.env.LLM_BASE_URL = baseUrl;
-    process.env.LLM_API_KEY = "test-key";
     globalThis.fetch = fetcher;
     try { await run(); }
     finally {
         globalThis.fetch = previousFetch;
-        for (const key of keys) {
-            if (previous[key] === undefined) delete process.env[key];
-            else process.env[key] = previous[key];
-        }
+        if (previous === undefined) delete process.env.LLM_BASE_URL;
+        else process.env.LLM_BASE_URL = previous;
     }
 }
 
@@ -28,13 +23,13 @@ const response = (body, status = 200) => ({
     text: async () => typeof body === "string" ? body : JSON.stringify(body),
 });
 
-test("discovery works without a configured catalog and supplies the picker and LLM request", async () => {
+test("the integration's models supply the picker and the LLM request, without a key", async () => {
     const calls = [];
-    await withEndpoint("[]", async (url, options) => {
+    await withEndpoint(async (url, options) => {
         calls.push({ url, options });
-        assert.equal(options.headers.authorization, "Bearer test-key");
+        assert.equal(options.headers.authorization, undefined);
         if (url.endsWith("/models")) {
-            return response({ data: [{ id: "codex/discovered", display_name: "Discovered", is_default: true }] });
+            return response({ data: [{ id: "codex/discovered", display_name: "Discovered" }] });
         }
         assert.equal(url, "http://llm.test/v1/chat/completions");
         assert.equal(JSON.parse(options.body).model, "codex/discovered");
@@ -47,102 +42,91 @@ test("discovery works without a configured catalog and supplies the picker and L
     });
 });
 
-test("discovery preserves configured wire adapters and aliases, and prefers advertised defaults", async () => {
-    const configured = [{ id: "legacy", wire_model: "provider/model", api_type: "openai-responses", path: "/gateway", max_tokens: 100 }];
-    await withEndpoint(JSON.stringify(configured), async () => response({ data: [
-        { id: "other/model" }, { id: "provider/model", display_name: "Provider model", is_default: true },
-    ] }), async () => {
-        const catalog = await loadModelCatalog();
-        assert.equal(catalog[0].id, "legacy");
-        const config = await resolveModel("provider/model");
-        assert.equal(config.api_type, "openai-responses");
-        assert.equal(config.path, "/gateway");
-        assert.equal(config.max_tokens, 100);
-        assert.equal((await resolveModel("legacy")).wire_model, "provider/model");
-    });
-});
-
-test("discovery labels models by display_name (Anthropic-shaped) or name (OpenAI-shaped)", async () => {
-    await withEndpoint("[]", async () => response({ data: [
-        { id: "a/x", display_name: "X" }, { id: "default", name: "Y (default)" }, { id: "c/z" },
-    ] }), async () => {
-        assert.deepEqual((await loadModels()).models.map((m) => m.label), ["X", "Y (default)", "c/z"]);
-    });
-});
-
-test("a path in LLM_BASE_URL applies to discovery and model requests, before a model's own path", async () => {
-    const urls = [];
-    const configured = [{ id: "sonnet", wire_model: "anthropic/sonnet", api_type: "anthropic-messages", path: "/anthropic/v1" }];
-    await withEndpoint(JSON.stringify(configured), async (url) => {
-        urls.push(url);
-        if (url.endsWith("/models")) return response({ data: [{ id: "anthropic/sonnet" }] });
+test("`default` comes first, is sent as is, and keeps the model it stands for", async () => {
+    const bodies = [];
+    await withEndpoint(async (url, options) => {
+        if (url.endsWith("/models")) {
+            return response({ data: [
+                { id: "other/model" },
+                { id: "default", display_name: "Default (Claude)", is_default: true, obelisk_model: "anthropic/claude-x", obelisk_apis: ["anthropic_messages"] },
+            ] });
+        }
+        bodies.push(JSON.parse(options.body));
         return response({ content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" });
     }, async () => {
-        await completion("", JSON.stringify([{ role: "user", content: [{ type: "text", text: "hi" }] }]), "[]", "sonnet", "", "E_test", 0);
-        assert.deepEqual(urls, ["http://llm.test/api/models", "http://llm.test/api/anthropic/v1/messages"]);
+        const catalog = await loadModelCatalog();
+        assert.deepEqual(catalog.map((m) => m.id), ["default", "other/model"]);
+        assert.equal(catalog[0].model, "anthropic/claude-x");
+        assert.equal(catalog[1].model, "other/model");
+        assert.equal((await resolveModel("")).id, "default");
+        await completion("", JSON.stringify([{ role: "user", content: [{ type: "text", text: "hi" }] }]), "[]", "default", "", "E_test", 0);
+        assert.equal(bodies[0].model, "default");
+    });
+});
+
+test("models are labeled by display_name (Anthropic-shaped) or name (OpenAI-shaped)", async () => {
+    await withEndpoint(async () => response({ data: [
+        { id: "a/x", display_name: "X" }, { id: "b/y", name: "Y" }, { id: "c/z" },
+    ] }), async () => {
+        assert.deepEqual((await loadModels()).models.map((m) => m.label), ["X", "Y", "c/z"]);
+    });
+});
+
+test("a path in LLM_BASE_URL applies to listing and model requests", async () => {
+    const urls = [];
+    await withEndpoint(async (url) => {
+        urls.push(url);
+        if (url.endsWith("/models")) return response({ data: [{ id: "anthropic/sonnet", obelisk_apis: ["anthropic_messages"] }] });
+        return response({ content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" });
+    }, async () => {
+        await completion("", JSON.stringify([{ role: "user", content: [{ type: "text", text: "hi" }] }]), "[]", "anthropic/sonnet", "", "E_test", 0);
+        assert.deepEqual(urls, ["http://llm.test/api/models", "http://llm.test/api/messages"]);
     }, "http://llm.test/api/");
 });
 
-test("discovered models default to chat completions and take the selected API", async () => {
-    await withEndpoint("[]", async () => response({ data: [{ id: "gpt-6-luna", owned_by: "chatgpt" }] }), async () => {
+test("models without advertised APIs default to chat completions and take the selected API", async () => {
+    await withEndpoint(async () => response({ data: [{ id: "gpt-6-luna", owned_by: "chatgpt" }] }), async () => {
         assert.equal((await resolveModel("gpt-6-luna")).api_type, "openai-chat-completions");
         assert.equal((await resolveModel("gpt-6-luna", "openai-responses")).api_type, "openai-responses");
         await assert.rejects(resolveModel("gpt-6-luna", "bogus"), /api must be one of/);
     });
 });
 
-test("advertised gateway APIs choose the default API unless configured or selected", async () => {
-    const configured = [{ id: "pinned", api_type: "openai-chat-completions" }];
-    await withEndpoint(JSON.stringify(configured), async () => response({ data: [
+test("advertised APIs choose the default API unless one is selected", async () => {
+    await withEndpoint(async () => response({ data: [
         { id: "claude-x", obelisk_apis: ["future_api", "anthropic_messages", "openai_chat"] },
-        { id: "pinned", obelisk_apis: ["openai_responses"] },
         { id: "unknown", obelisk_apis: ["future_api"] },
     ] }), async () => {
         const claude = await resolveModel("claude-x");
         assert.equal(claude.api_type, "anthropic-messages");
         assert.deepEqual(claude.apis, ["anthropic-messages", "openai-chat-completions"]);
         assert.equal((await resolveModel("claude-x", "openai-chat-completions")).api_type, "openai-chat-completions");
-        assert.equal((await resolveModel("pinned")).api_type, "openai-chat-completions");
         assert.equal((await resolveModel("unknown")).api_type, "openai-chat-completions");
     });
 });
 
-test("unavailable, empty, or malformed discovery falls back to the configured catalog", async () => {
-    const configured = [{ id: "configured", api_type: "anthropic-messages", wire_model: "claude-model" }];
+test("an unavailable, empty or malformed model list is an error naming the integration", async () => {
     const failures = [
-        async () => response("", 404),
-        async () => response({ data: [] }, 503),
-        async () => { throw new Error("connection refused"); },
-        async () => response("not JSON"),
-        async () => response({ data: [] }),
-        async () => response({ data: [{ id: null }] }),
+        [async () => response("", 404), /Cannot list models from the LLM integration at http:\/\/llm.test\/v1: HTTP 404/],
+        [async () => response({ data: [] }, 503), /Cannot list models .*HTTP 503/],
+        [async () => { throw new Error("connection refused"); }, /Cannot list models .*connection refused/],
+        [async () => response("not JSON"), /Cannot list models/],
+        [async () => response({ data: [] }), /lists no models/],
+        [async () => response({ data: [{ id: null }] }), /lists no models/],
     ];
-    for (const fetcher of failures) {
-        await withEndpoint(JSON.stringify(configured), fetcher, async () => {
-            assert.equal((await loadModelCatalog())[0].id, "configured");
-            assert.equal((await resolveModel("configured")).api_type, "anthropic-messages");
+    for (const [fetcher, expected] of failures) {
+        await withEndpoint(fetcher, async () => {
+            await assert.rejects(loadModelCatalog(), expected);
+            assert.deepEqual((await loadModels()).models, []);
         });
     }
 });
 
-test("existing session aliases remain usable when the discovered list contains only explicit models", async () => {
-    await withEndpoint(JSON.stringify([{ id: "codex", api_type: "openai-chat-completions" }]), async () => response({ data: [{ id: "codex/new-model" }] }), async () => {
-        assert.equal((await loadModelCatalog())[0].id, "codex/new-model");
-        assert.equal((await resolveModel("codex")).id, "codex");
-    });
-});
-
-test("a discovered catalog is usable even when the configured fallback is invalid", async () => {
-    await withEndpoint("not JSON", async () => response({ data: [{ id: "discovered" }] }), async () => {
-        assert.equal((await resolveModel("discovered")).id, "discovered");
-    });
-});
-
-test("LLM activity returns a string error when neither catalog has the selected model", async () => {
-    await withEndpoint("[]", async () => response("", 404), async () => {
+test("LLM activity returns a string error when the integration does not list the selected model", async () => {
+    await withEndpoint(async () => response({ data: [{ id: "listed" }] }), async () => {
         await assert.rejects(
             completion("", "[]", "[]", "missing", "", "E_test", 0),
-            (error) => typeof error === "string" && error.includes("not in the model catalog"),
+            (error) => typeof error === "string" && error.includes("model 'missing' is not listed by the LLM integration"),
         );
     });
 });

@@ -3,17 +3,13 @@ use flake .
 # ObeliskNet provisioner for `obelisk cloud`; without a token the shell has no cloud.
 # export WORKFLOW_AGENT_CLOUD_TOKEN=...
 
-# Local backend: models are discovered from GET $LLM_BASE_URL/models.
-export LLM_BASE_URL=http://127.0.0.1:9190/v1
-
-# Alternative endpoints with optional fallback catalogs (README has the details):
-## Exe integration (in a VM: direct; outside: tunnel + examples/exe-llm-proxy.conf)
-# export AGENT_MODELS="$(cat models.exe-integration.json)"
-# export LLM_BASE_URL=https://llm.int.exe.xyz   # or http://localhost:7070 via the tunnel
-## OpenRouter
-# export AGENT_MODELS="$(cat models.openrouter.json)"
-# export LLM_BASE_URL="https://openrouter.ai/api/v1"
-# export LLM_API_KEY="..."
+# The provider behind the LLM integration of `obelisknet-local serve` (`just serve`), which
+# the agent reaches on LLM_BASE_URL=http://127.0.0.1:9190/v1.
+export OBELISKNET_LLM_BASE_URL="https://openrouter.ai/api/v1"
+# export OBELISKNET_LLM_API_KEY="..."
+# export OBELISKNET_LLM_DEFAULT_MODEL="anthropic/claude-sonnet-4.5"   # listed as `default`
+## agent-backed-llm-server (Claude and Codex subscriptions)
+# export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:9290/v1"
 
 # Obelisk version, used for constructing llms.txt URL and for fetching assets for `obelisk generate new`.
 export OBELISK_VERSION="v$(obelisk -v | cut -d ' ' -f 2)"

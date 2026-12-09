@@ -1,4 +1,4 @@
-// The picker and LLM client use the same discovered catalog and configured fallback.
+// The picker and LLM client use the same model list, from the LLM integration.
 import { loadModelCatalog } from "../../shared/model-catalog.js";
 
 export async function loadModels() {

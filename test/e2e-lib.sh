@@ -59,14 +59,19 @@ e2e_init() {
     # OBELISK_UI_URL is a required internal webui-url source, so the Web UI must listen.
     export OBELISK__WEBUI__LISTENING_ADDR="127.0.0.1:$((api_port + 200))"
     export OBELISK__DATABASE__SQLITE__DIRECTORY="${E2E_TMP}/obelisk-sqlite"
-    # A fresh session database on its own port (scripts/with-sql.sh).
-    unset DATABASE_URL LOCAL_SQL
-    export SQL_LISTEN="127.0.0.1:$((api_port + 600))"
-    export SQL_DB="${E2E_TMP}/sessions.db"
+    # obelisknet-local on this suite's ports with a fresh session database
+    # (scripts/with-integrations.sh, which sets DATABASE_URL, LLM_BASE_URL and BROWSER_URL).
+    unset DATABASE_URL LLM_BASE_URL BROWSER_URL LOCAL_INTEGRATIONS
+    export OBELISKNET_SQL_LISTEN="127.0.0.1:$((api_port + 600))"
+    export OBELISKNET_SQL_DB="${E2E_TMP}/sessions.db"
+    export OBELISKNET_LLM_LISTEN="127.0.0.1:$((api_port + 800))"
+    export OBELISKNET_BROWSER_LISTEN="127.0.0.1:$((api_port + 1000))"
     # Keep default E2E startup hermetic and tokenless; a dedicated suite overrides this.
     export APPS_JSON="[]"
-    # Closed port, so no suite reaches a real LLM on the 9190 default; interrupt sets its own fake.
-    export LLM_BASE_URL="http://127.0.0.1:9"
+    # The LLM integration forwards to a closed port, so no suite reaches a real LLM; suites that
+    # talk to a model start test/e2e-llm-server.mjs and point it there.
+    export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:9/v1"
+    unset OBELISKNET_LLM_API_KEY OBELISKNET_LLM_DEFAULT_MODEL OBELISKNET_LLM_API_RULES
     # Closed port, so no suite reaches obeli.sk for example mounts; mount suites start their own mock.
     export EXAMPLES_URL="http://127.0.0.1:9"
     # The release under test; the examples mock serves any version.
@@ -96,7 +101,7 @@ e2e_cleanup() {
     [[ -z "$E2E_EXAMPLES_PID" ]] || kill "$E2E_EXAMPLES_PID" 2>/dev/null || true
     if [[ -n "$E2E_SERVER_PID" ]]; then
         echo ">>> stopping isolated obelisk server (pid $E2E_SERVER_PID)"
-        # TERM, not INT: with-sql.sh runs in the background of a non-interactive
+        # TERM, not INT: with-integrations.sh runs in the background of a non-interactive
         # shell, so it ignores SIGINT; the SIGKILL fallback would orphan obelisk
         # and obelisknet-local, which then hold the ports for the next run.
         kill -SIGTERM "$E2E_SERVER_PID" 2>/dev/null || true
@@ -113,7 +118,7 @@ e2e_cleanup() {
     if ((${#E2E_DEPLOYMENTS[@]})); then
         rm -f -- "${E2E_DEPLOYMENTS[@]}"
     fi
-    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite and ${SQL_DB}"
+    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite and ${OBELISKNET_SQL_DB}"
 }
 
 # Done waiting once the API answers or the server process has exited.
@@ -125,9 +130,10 @@ e2e_start_server() {
     local deployment="${1:-$ROOT/deployment.toml}"
     export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}"
 
-    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite, sessions: ${SQL_DB})"
+    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite, sessions: ${OBELISKNET_SQL_DB})"
     # --dev starts the `internal` server, which serves the UI, without credentials.
-    "$ROOT/scripts/with-sql.sh" "$OBELISK" server run --dev \
+    APP_CONFIG="${E2E_APP_CONFIG:-$ROOT/app.toml}" SERVER_CONFIG="${E2E_SERVER_CONFIG:-$ROOT/server.toml}" \
+        "$ROOT/scripts/with-integrations.sh" "$OBELISK" server run --dev \
         --server-config "${E2E_SERVER_CONFIG:-$ROOT/server.toml}" \
         --app-config "${E2E_APP_CONFIG:-$ROOT/app.toml}" \
         --deployment "$deployment" \

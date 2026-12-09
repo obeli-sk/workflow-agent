@@ -74,19 +74,17 @@ const REPLIES = {
 
 // Runs the conversation against `api` and returns each request body as sent.
 async function converse(api) {
-    const keys = ["AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY", "DATABASE_URL"];
+    const keys = ["LLM_BASE_URL", "DATABASE_URL"];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     const previousFetch = globalThis.fetch;
-    process.env.AGENT_MODELS = JSON.stringify([{ id: "test-model", api_type: api }]);
     process.env.LLM_BASE_URL = "http://llm.test/v1";
     process.env.DATABASE_URL = "http://db.test";
-    delete process.env.LLM_API_KEY;
 
     const history = [];
     const bodies = [];
     globalThis.fetch = async (url, init) => {
         const body = init?.body ? JSON.parse(init.body) : null;
-        if (url === "http://llm.test/v1/models") return response(404, "");
+        if (url === "http://llm.test/v1/models") return response(200, JSON.stringify({ data: [{ id: "test-model" }] }));
         if (url === "http://db.test/v2/pipeline") {
             const args = body.requests[0].batch.steps[0].stmt.named_args;
             const length = Number(args.find((arg) => arg.name === "length").value.value);
@@ -175,13 +173,12 @@ test("openai-responses: reasoning items go back unchanged, in the order returned
 test("reasoning stored by another API is not sent to anthropic-messages", async () => {
     // A history row written by the Responses adapter, replayed to Anthropic.
     const bodies = [];
-    const keys = ["AGENT_MODELS", "LLM_BASE_URL"];
+    const keys = ["LLM_BASE_URL"];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     const previousFetch = globalThis.fetch;
-    process.env.AGENT_MODELS = JSON.stringify([{ id: "test-model", api_type: "anthropic-messages" }]);
     process.env.LLM_BASE_URL = "http://llm.test/v1";
     globalThis.fetch = async (url, init) => {
-        if (url.endsWith("/models")) return response(404, "");
+        if (url.endsWith("/models")) return response(200, JSON.stringify({ data: [{ id: "test-model" }] }));
         bodies.push(JSON.parse(init.body));
         return response(200, REPLIES["anthropic-messages"](1));
     };

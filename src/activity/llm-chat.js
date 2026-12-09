@@ -1,7 +1,6 @@
 // Multi-provider LLM client. Speaks a provider-neutral message model (see below)
-// and routes requests through the discovered model catalog or AGENT_MODELS
-// fallback. There are no exec activities; the model always lives
-// behind an HTTP endpoint.
+// and routes requests through the models the LLM integration lists. There are
+// no exec activities; the model always lives behind the integration.
 //
 // obelisk-agent:llm/chat.completion:
 //   func(system: string, delta-json: string, tools-json: string, model: string,
@@ -52,36 +51,13 @@ export default async function completion(system, deltaJson, toolsJson, model, ef
 
 // ----- model catalog ----------------------------------------------------------
 
-// AGENT_MODELS is a JSON array of { id, label, api_type, path?, wire_model,
-// max_tokens? }. The requested model id selects one entry; an empty id selects
-// the first. The endpoint base URL is shared across the whole catalog and comes
-// from LLM_BASE_URL; each model's optional `path` is a provider prefix appended
-// to it (e.g. "/anthropic/v1"), and each adapter appends its own route
-// (/messages, /chat/completions, /responses).
-// The endpoint base URL, shared by every model in the catalog. A single catalog
-// targets a single endpoint (gateway, OpenRouter, or the local backend); switch
-// endpoints by switching both AGENT_MODELS and LLM_BASE_URL together.
+// The integration's URL (LLM_BASE_URL, including its version path); each adapter
+// appends its own route (/messages, /chat/completions, /responses). The
+// integration authenticates to the provider, so requests carry no key.
 function endpointBase() {
     const base = llmEndpoint();
     if (!base) throw 'LLM_BASE_URL is not configured';
     return base;
-}
-function pathOf(cfg) {
-    const p = cfg.path ? String(cfg.path).trim() : '';
-    if (!p) return '';
-    return (p.startsWith('/') ? p : '/' + p).replace(/\/$/, '');
-}
-function baseOf(cfg) { return endpointBase() + pathOf(cfg); }
-function wireModel(cfg) { return cfg.wire_model || cfg.id; }
-function maxTokens(cfg) { return Number.isFinite(cfg.max_tokens) && cfg.max_tokens > 0 ? Math.trunc(cfg.max_tokens) : DEFAULT_MAX_TOKENS; }
-
-// Auth is one shared bearer token for the whole endpoint: send
-// `Authorization: Bearer ${LLM_API_KEY}`. Under Obelisk LLM_API_KEY is a
-// short-lived placeholder the runtime swaps for the real secret in the outbound
-// header (allowed_host.secrets). Unset => no auth header (keyless local backend).
-function applyAuth(headers) {
-    const key = process.env['LLM_API_KEY'];
-    if (key) headers['authorization'] = `Bearer ${key}`;
 }
 
 // ----- reasoning effort -------------------------------------------------------
@@ -133,11 +109,11 @@ function chatEffort(level) {
 
 async function callAnthropic(cfg, system, messages, tools, toolNames, level) {
     const body = {
-        model: wireModel(cfg),
-        max_tokens: maxTokens(cfg),
+        model: cfg.id,
+        max_tokens: DEFAULT_MAX_TOKENS,
         messages: withCacheBreakpoint(encodeMessages(messages, toolNames)),
     };
-    applyAnthropicThinking(body, wireModel(cfg), level);
+    applyAnthropicThinking(body, cfg.model, level);
     // Two prompt-cache breakpoints: the system prompt (with the tools before it)
     // stays cached even if a turn adds more blocks than the cache lookback
     // covers, and the end of the conversation caches the history for the next
@@ -146,9 +122,8 @@ async function callAnthropic(cfg, system, messages, tools, toolNames, level) {
     if (tools.length > 0) body.tools = tools.map((t) => ({ name: toolNames.encode(t.name), description: t.description, input_schema: t.input_schema }));
 
     const headers = { 'content-type': 'application/json', accept: 'application/json', 'anthropic-version': '2023-06-01' };
-    applyAuth(headers);
 
-    const { data, rate_limited } = await post(`${baseOf(cfg)}/messages`, headers, body);
+    const { data, rate_limited } = await post(`${endpointBase()}/messages`, headers, body);
     if (rate_limited) return { rate_limited };
 
     // Thinking blocks are kept unchanged and in place: later requests send them
@@ -190,7 +165,7 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
         }
     }
 
-    const body = { model: wireModel(cfg), messages: wire };
+    const body = { model: cfg.id, messages: wire };
     if (level) body.reasoning_effort = chatEffort(level);
     if (tools.length > 0) {
         body.tools = tools.map((t) => ({ type: 'function', function: { name: toolNames.encode(t.name), description: t.description, parameters: t.input_schema } }));
@@ -198,9 +173,8 @@ async function callOpenAIChat(cfg, system, messages, tools, toolNames, level) {
     }
 
     const headers = { 'content-type': 'application/json', accept: 'application/json' };
-    applyAuth(headers);
 
-    const { data, rate_limited } = await post(`${baseOf(cfg)}/chat/completions`, headers, body);
+    const { data, rate_limited } = await post(`${endpointBase()}/chat/completions`, headers, body);
     if (rate_limited) return { rate_limited };
 
     const choice = arr(data.choices)[0];
@@ -253,10 +227,10 @@ async function callOpenAIResponses(cfg, system, messages, tools, toolNames, leve
     // store:false keeps the call stateless (we resend the full input each turn and
     // never fetch a stored response); stream:true returns the answer as SSE, which
     // some gateways require. Both are rejected as HTTP 400 otherwise on exe.dev.
-    const body = { model: wireModel(cfg), input, store: false, stream: true };
+    const body = { model: cfg.id, input, store: false, stream: true };
     if (level) {
         // gpt-5.x-codex rejects reasoning.effort="minimal" (HTTP 400); clamp to low.
-        const effort = level === 'minimal' && /codex/.test(wireModel(cfg)) ? 'low' : level;
+        const effort = level === 'minimal' && /codex/.test(cfg.model) ? 'low' : level;
         body.reasoning = { effort };
     }
     if (system) body.instructions = system;
@@ -266,9 +240,8 @@ async function callOpenAIResponses(cfg, system, messages, tools, toolNames, leve
     }
 
     const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
-    applyAuth(headers);
 
-    const { data, rate_limited } = await postResponsesStream(`${baseOf(cfg)}/responses`, headers, body);
+    const { data, rate_limited } = await postResponsesStream(`${endpointBase()}/responses`, headers, body);
     if (rate_limited) return { rate_limited };
 
     const content = [];

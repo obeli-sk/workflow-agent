@@ -1,6 +1,5 @@
-// Canned OpenAI-compatible chat/completions endpoint for the interrupt E2E,
-// serving two distinct model ids (both under the one LLM_BASE_URL origin, as
-// AGENT_MODELS always is) so each scenario gets deterministic behavior without
+// Canned OpenAI-compatible endpoint for the chat and interrupt E2Es,
+// behind the LLM integration, serving two distinct model ids so each scenario gets deterministic behavior without
 // its own server process:
 //   "fake"      - the first request emits one bash tool call whose timeout
 //                 beats its sleep; every later request ends the turn so the
@@ -21,7 +20,8 @@ createServer((req, res) => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
             object: "list",
-            data: ["fake", "fake-loop"].map((id) => ({ id, object: "model" })),
+            data: [["fake", "Fake"], ["fake-loop", "Fake Loop"]]
+                .map(([id, display_name]) => ({ id, object: "model", display_name })),
         }));
         return;
     }

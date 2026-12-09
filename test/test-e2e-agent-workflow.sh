@@ -14,8 +14,6 @@ API_PORT=28016
 UI_PORT=28091
 e2e_init "agent-workflow-e2e" "$API_PORT" "$UI_PORT" "e2e-agent-workflow-token"
 export OBELISK_API_URL="$E2E_API_URL"
-export AGENT_MODELS="[]"
-export LLM_BASE_URL="http://127.0.0.1:${UI_PORT}/v1"
 
 export APPS_JSON='[{"name":"demo","description":"E2E example mount"}]'
 e2e_start_examples_mock "demo=$ROOT/test/e2e-fixtures/demo"
@@ -211,7 +209,7 @@ echo ">>> submitting $RUN_FFQN as $EXEC_ID"
 "$OBELISK" execution submit --api-url "$E2E_API_URL" -e "$EXEC_ID" "$RUN_FFQN" \
     '["hello from the e2e test", null, null, null, null, null]'
 
-EXPECT="No models available from discovery or AGENT_MODELS"
+EXPECT="Cannot list models from the LLM integration"
 echo ">>> waiting for the recoverable LLM configuration error"
 e2e_wait_until projection_check "$EXEC_ID" check-agent-error "$EXPECT" \
     || { echo "agent error was not projected or the session did not recover: $PROJECTION" >&2; exit 1; }

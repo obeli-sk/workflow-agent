@@ -182,7 +182,6 @@ max_retries = 0
 exec.lock_expiry.seconds = 30
 env_vars = [
   { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
-  { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
   "DATABASE_URL",
 ]
@@ -212,9 +211,7 @@ replace_in = ["headers"]
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/models$"
-secrets = [{ name = "LLM_API_KEY", optional = true }]
-replace_in = ["headers"]
+url_regex_suffix = "/models$"
 
 # --- Reference mounts: example repos ------------------------------------------
 # One activity backs every lazily-listed VFS tree the session mounts to browse
@@ -240,17 +237,14 @@ methods = ["GET"]
 
 # --- LLM endpoint: multi-provider client --------------------------------------
 # The only way the agent talks to a model. It speaks a provider-neutral message
-# model and routes each request to the correct wire API (anthropic-messages,
-# openai-chat-completions, openai-responses) based on the AGENT_MODELS catalog.
+# model and routes each request to the wire API (anthropic-messages,
+# openai-chat-completions, openai-responses) the session picked or the LLM
+# integration advertises for the model in `obelisk_apis`.
 #
-# AGENT_MODELS is a JSON array of models: each entry has
-#   { id, label, api_type, path?, wire_model, max_tokens? }
-# Discovery uses GET <LLM_BASE_URL>/models; AGENT_MODELS is the optional fallback
-# (see .envrc-example / models.*.json). The endpoint is shared across the
-# catalog via LLM_BASE_URL (the API base URL including its version path,
-# e.g. "https://openrouter.ai/api/v1"; also the allowed_host url_prefix), and a
-# single LLM_API_KEY secret authenticates it; the per-model `path` is a provider
-# prefix appended to that.
+# LLM_BASE_URL is the LLM integration, including its version path: the cloud's,
+# or `obelisknet-local serve` locally. Models come from GET <LLM_BASE_URL>/models,
+# `default` (the account's default model) first; the integration holds the
+# provider key, so requests carry none.
 
 [[activity_js]]
 name = "llm_chat"
@@ -260,7 +254,6 @@ location = "src/activity/llm-chat.js"
 exec.lock_expiry.minutes = 10
 max_retries = 3
 env_vars = [
-  { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
   "DATABASE_URL",
 ]
@@ -272,15 +265,11 @@ url_regex_suffix = "/v2/pipeline$"
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/models$"
-secrets = [{ name = "LLM_API_KEY", optional = true }]
-replace_in = ["headers"]
+url_regex_suffix = "/models$"
 [[activity_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["POST"]
-url_regex_suffix = "(/[^/]+)*/(messages|chat/completions|responses)$"
-secrets = [{ name = "LLM_API_KEY", optional = true }]
-replace_in = ["headers"]
+url_regex_suffix = "/(messages|chat/completions|responses)$"
 
 # --- Execution controls on this instance, used by the UI ----------------------
 
@@ -444,7 +433,6 @@ routes = [
 env_vars = [
   { key = "OBELISK_UI_URL",  value = "${OBELISK_UI_URL}" },
   { key = "OBELISK_API_URL", value = "${OBELISK_API_URL}" },
-  { key = "AGENT_MODELS", value = "${AGENT_MODELS:-[]}" },
   { key = "LLM_BASE_URL", value = "${LLM_BASE_URL}" },
   "DATABASE_URL",
 ]
@@ -473,9 +461,7 @@ replace_in = ["headers"]
 [[webhook_endpoint_js.allowed_host]]
 url_prefix = "${LLM_BASE_URL}"
 methods = ["GET"]
-url_regex_suffix = "(/[^/]+)*/models$"
-secrets = [{ name = "LLM_API_KEY", optional = true }]
-replace_in = ["headers"]
+url_regex_suffix = "/models$"
 
 # --- Cloud apps (`obelisk cloud`) ---------------------------------------------
 # Back the shell's `obelisk cloud ...`. WORKFLOW_AGENT_CLOUD_TOKEN authenticates both

@@ -24,13 +24,13 @@ async function run(args, routes = [], stdin = "", env = {}) {
     const table = routes.map(([method, match, respond]) => ({ method, match, respond }));
     const originalFetch = globalThis.fetch;
     const originalEnv = {};
-    for (const key of ["OBELISK_API_URL", "OBELISK_API_TOKEN", "AGENT_MODELS", "LLM_BASE_URL", "LLM_API_KEY", "DATABASE_URL"]) {
+    for (const key of ["OBELISK_API_URL", "OBELISK_API_TOKEN", "LLM_BASE_URL", "DATABASE_URL"]) {
         originalEnv[key] = process.env[key];
     }
     process.env.OBELISK_API_URL = "http://127.0.0.1:5005";
     process.env.DATABASE_URL = "http://127.0.0.1:9198";
     process.env.OBELISK_API_TOKEN = "test-token";
-    process.env.AGENT_MODELS = '[{"id":"fake","label":"Fake","api_type":"openai-chat-completions"}]';
+    process.env.LLM_BASE_URL = "http://llm.test/v1";
     for (const [key, value] of Object.entries(env)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
@@ -80,30 +80,27 @@ function status(body) {
     }];
 }
 
-test("models lists id, label, api type", async () => {
-    const { result } = await run(["models"]);
-    assert.equal(result.exit_code, 0);
-    assert.equal(result.stdout, "fake\tFake\topenai-chat-completions\n");
-});
-
-test("models uses the discovered catalog when the endpoint is available", async () => {
+test("models lists the integration's models: id, label, api type", async () => {
     const { result } = await run(["models"], [
-        ["GET", "/v1/models", () => jsonResponse(200, { data: [{ id: "codex/new-model", display_name: "New model" }] })],
-    ], "", { LLM_BASE_URL: "http://llm.test/v1", AGENT_MODELS: "[]" });
+        ["GET", "/v1/models", () => jsonResponse(200, { data: [
+            { id: "codex/new-model", display_name: "New model" },
+            { id: "default", display_name: "Default", is_default: true, obelisk_apis: ["anthropic_messages"] },
+        ] })],
+    ]);
     assert.equal(result.exit_code, 0);
-    assert.equal(result.stdout, "codex/new-model\tNew model\topenai-chat-completions\n");
+    assert.equal(result.stdout, "default\tDefault\tanthropic-messages\ncodex/new-model\tNew model\topenai-chat-completions\n");
 });
 
-test("models reports an unusable catalog on stderr", async () => {
-    const empty = await run(["models"], [], "", { AGENT_MODELS: "[]" });
-    assert.equal(empty.result.exit_code, 0);
-    assert.equal(empty.result.stdout, "");
-    const broken = await run(["models"], [], "", { AGENT_MODELS: "not-json" });
-    assert.equal(broken.result.exit_code, 1);
-    assert.match(broken.result.stderr, /AGENT_MODELS is not valid JSON/);
-    const missing = await run(["models"], [], "", { AGENT_MODELS: undefined });
+test("models reports an unusable integration on stderr", async () => {
+    const empty = await run(["models"], [["GET", "/v1/models", () => jsonResponse(200, { data: [] })]]);
+    assert.equal(empty.result.exit_code, 1);
+    assert.match(empty.result.stderr, /lists no models/);
+    const down = await run(["models"]);
+    assert.equal(down.result.exit_code, 1);
+    assert.match(down.result.stderr, /Cannot list models from the LLM integration at http:\/\/llm.test\/v1: HTTP 404/);
+    const missing = await run(["models"], [], "", { LLM_BASE_URL: undefined });
     assert.equal(missing.result.exit_code, 1);
-    assert.match(missing.result.stderr, /AGENT_MODELS is not configured/);
+    assert.match(missing.result.stderr, /LLM_BASE_URL is not configured/);
 });
 
 test("list reads sessions and statuses and renders rows", async () => {

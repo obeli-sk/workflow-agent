@@ -9,7 +9,18 @@ API_PORT=28018
 UI_PORT=28093
 e2e_init "chat-e2e" "$API_PORT" "$UI_PORT" "e2e-chat-token"
 export OBELISK_API_URL="$E2E_API_URL"
-export AGENT_MODELS='[{"id":"fake","label":"Fake","api_type":"openai-chat-completions","wire_model":"fake"}]'
+LLM_PORT=28098
+# The LLM integration lists the fake models of test/e2e-llm-server.mjs.
+export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:${LLM_PORT}/v1"
+node test/e2e-llm-server.mjs "$LLM_PORT" >"$E2E_TMP/llm.log" 2>&1 &
+E2E_LLM_PID=$!
+cleanup() {
+    kill "$E2E_LLM_PID" 2>/dev/null || true
+    e2e_cleanup
+}
+trap cleanup EXIT
+llm_listening() { grep -q "fake llm listening" "$E2E_TMP/llm.log"; }
+e2e_wait_until llm_listening || { echo "fake llm did not start: $(cat "$E2E_TMP/llm.log")" >&2; exit 1; }
 
 e2e_start_server
 
@@ -81,9 +92,10 @@ shell_turn() {
     node test/e2e-json.js shell-event-stdout "$turn_id" <<<"$PROJECTION"
 }
 
-echo ">>> chat models lists the fake catalog"
+echo ">>> chat models lists the integration's models"
 MODELS_OUT="$(chat_direct '["",["models"]]')"
 grep -q $'fake\tFake\topenai-chat-completions' <<<"$MODELS_OUT"
+grep -q $'fake-loop\tFake Loop\topenai-chat-completions' <<<"$MODELS_OUT"
 
 echo ">>> chat --help covers the subcommands"
 HELP_OUT="$(chat_direct '["",["--help"]]')"

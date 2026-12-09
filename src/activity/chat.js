@@ -871,7 +871,7 @@ function commandHelp(sub) {
             return [
                 "Usage: chat models [--json]",
                 "",
-                "List the discovered LLM catalog (AGENT_MODELS fallback): one line per model with",
+                "List the LLM integration's models: one line per model with",
                 "id, label, and api type.",
                 "",
             ].join("\n");
