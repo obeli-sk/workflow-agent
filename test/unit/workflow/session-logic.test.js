@@ -4,6 +4,7 @@ import {
     appendShellExchange,
     containsBackgroundStatement,
     hasUserVisibleText,
+    publishedContentJson,
     openingShellScript,
     parseDurationMs,
     parseToolTimeout,
@@ -209,4 +210,18 @@ test("parseToolTimeout treats an absent or blank value as no watchdog", () => {
     assert.equal(parseToolTimeout("30s"), 30_000);
     assert.throws(() => parseToolTimeout(5));
     assert.throws(() => parseToolTimeout("0s"));
+});
+
+test("publishedContentJson keeps text and tool calls, drops reasoning", () => {
+    const text = { type: "text", text: "Fetching." };
+    const call = { type: "tool_use", id: "call_1", name: "fetch_url", input: {} };
+    const content = [
+        { type: "thinking", thinking: "t", signature: "s" },
+        { type: "redacted_thinking", data: "d" },
+        { type: "openai_reasoning", item: { type: "reasoning", id: "rs_0", summary: [] } },
+        { type: "openai_reasoning_details", details: [] },
+        text,
+        call,
+    ];
+    assert.equal(publishedContentJson(content), JSON.stringify([text, call]));
 });
