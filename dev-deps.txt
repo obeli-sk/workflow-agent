@@ -1,2 +1,2 @@
-obelisk 0.43.0-rc.22 (14ff7dc)
-obelisknet-local 0.1.0 (c716b41)
+obelisk 0.43.0-rc.23 (b3491cb)
+obelisknet-local 0.1.0 (4c57c2e)

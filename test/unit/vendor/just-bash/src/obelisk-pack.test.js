@@ -329,6 +329,19 @@ test("cloud app stage creates a missing app bare, submits, then edits one captur
     }
 });
 
+test("cloud app stage requires an app config for deployment files before contacting the cloud", () => {
+    const cloud = fakeCloud({ "PUT /v1/deployments/*": { status: 201, body: "" } });
+    const bash = new Bash({ cwd: "/workspace" });
+    bash.vfs.writeFile("/workspace/deployment.toml", "");
+    bash.registerCommand("obelisk", commandHandler(cloud));
+    for (const deployment of ["", " -d deployment.toml"]) {
+        const out = bash.exec(`obelisk cloud app stage --app demo${deployment}`);
+        assert.equal(out.exitCode, 1, out.stderr);
+        assert.equal(out.stderr, "Error: Staging a deployment manifest needs its app config: ./app.toml not found; pass --app-config\n");
+    }
+    assert.deepEqual(cloud.calls, []);
+});
+
 test("cloud app stage stages an existing deployment ID without app.toml", () => {
     const i = interp("/workspace/empty");
     const id = "Dep_01M7K4M11EH34V1WVJYFZ4JSS2";

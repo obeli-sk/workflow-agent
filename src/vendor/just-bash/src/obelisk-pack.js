@@ -146,9 +146,11 @@ function cloudStage(interp, args, stdin, cloud, globals, rest, out) {
     if (source !== undefined && empty) throw new UsageError("the argument '--deployment <DEPLOYMENT>' cannot be used with '--empty-deployment'");
     const existing = source !== undefined && DEPLOYMENT_ID.test(source);
     if ((source === undefined || existing) && !empty && description !== null) throw "`--description` requires a deployment manifest or `--empty-deployment`";
-    const prepared = source === undefined || existing ? null : prepareManifest(interp, source);
     const policy = readPolicy(interp, configPath);
     if (policy === null && opts["--app-config"] !== undefined) throw `Cannot read app config ${configPath}: No such file or directory`;
+    const usesManifest = source !== undefined && !existing;
+    if (usesManifest && policy === null) throw "Staging a deployment manifest needs its app config: ./app.toml not found; pass --app-config";
+    const prepared = usesManifest ? prepareManifest(interp, source) : null;
     const configured = policy === null ? null : appConfig(policy, configPath).appName;
     const name = globals.app ?? exportedVar(interp, "OBELISK_APP_NAME") ?? configured;
     if (typeof name !== "string") throw "Set app_name in ./app.toml, --app or OBELISK_APP_NAME";
@@ -2050,6 +2052,7 @@ Commands:
   stage       Stage app.toml, values and optionally a deployment in a draft, creating a missing app; never applies
                 [-a APP_CONFIG] [--draft KEY] [-d DEPLOYMENT | --empty-deployment] [--description TEXT] [VALUES]
                 -d defaults to ./deployment.toml if present, otherwise the draft's staged deployment is kept
+                A deployment file requires ./app.toml or --app-config
   unstage     Discard a draft and its staged changes [--draft KEY]
   push        Publish the local project, creating or configuring the app and activating its deployment
                 [-a APP_CONFIG] [-d DEPLOYMENT | --empty-deployment] [--description TEXT] [VALUES]
