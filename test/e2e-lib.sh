@@ -62,16 +62,16 @@ e2e_init() {
     # obelisknet-local on this suite's ports with a fresh session database
     # (scripts/with-integrations.sh, which sets DATABASE_URL, LLM_BASE_URL and BROWSER_URL).
     unset DATABASE_URL LLM_BASE_URL BROWSER_URL LOCAL_INTEGRATIONS
-    export OBELISKNET_SQL_LISTEN="127.0.0.1:$((api_port + 600))"
-    export OBELISKNET_SQL_DB="${E2E_TMP}/sessions.db"
-    export OBELISKNET_LLM_LISTEN="127.0.0.1:$((api_port + 800))"
-    export OBELISKNET_BROWSER_LISTEN="127.0.0.1:$((api_port + 1000))"
+    export OBELISKNET_LOCAL_SQL_LISTEN="127.0.0.1:$((api_port + 600))"
+    export OBELISKNET_LOCAL_SQL_DB="${E2E_TMP}/sessions.db"
+    export OBELISKNET_LOCAL_LLM_LISTEN="127.0.0.1:$((api_port + 800))"
+    export OBELISKNET_LOCAL_BROWSER_LISTEN="127.0.0.1:$((api_port + 1000))"
     # Keep default E2E startup hermetic and tokenless; a dedicated suite overrides this.
     export APPS_JSON="[]"
     # The LLM integration forwards to a closed port, so no suite reaches a real LLM; suites that
     # talk to a model start test/e2e-llm-server.mjs and point it there.
-    export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:9/v1"
-    unset OBELISKNET_LLM_API_KEY OBELISKNET_LLM_DEFAULT_MODEL OBELISKNET_LLM_API_RULES
+    export OBELISKNET_LOCAL_LLM_BASE_URL="http://127.0.0.1:9/v1"
+    unset OBELISKNET_LOCAL_LLM_API_KEY OBELISKNET_LOCAL_LLM_DEFAULT_MODEL OBELISKNET_LOCAL_LLM_API_RULES
     # Closed port, so no suite reaches obeli.sk for example mounts; mount suites start their own mock.
     export EXAMPLES_URL="http://127.0.0.1:9"
     # The release under test; the examples mock serves any version.
@@ -118,7 +118,7 @@ e2e_cleanup() {
     if ((${#E2E_DEPLOYMENTS[@]})); then
         rm -f -- "${E2E_DEPLOYMENTS[@]}"
     fi
-    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite and ${OBELISKNET_SQL_DB}"
+    echo ">>> preserved isolated sqlite state at ${E2E_TMP}/obelisk-sqlite and ${OBELISKNET_LOCAL_SQL_DB}"
 }
 
 # Done waiting once the API answers or the server process has exited.
@@ -130,7 +130,7 @@ e2e_start_server() {
     local deployment="${1:-$ROOT/deployment.toml}"
     export OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB="${OBELISK__LIMITS__MAX_PERSISTED_VALUE_SIZE__MIB:-2}"
 
-    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite, sessions: ${OBELISKNET_SQL_DB})"
+    echo ">>> starting ISOLATED obelisk server on ${E2E_API_URL} (sqlite: ${E2E_TMP}/obelisk-sqlite, sessions: ${OBELISKNET_LOCAL_SQL_DB})"
     # --dev starts the `internal` server, which serves the UI, without credentials.
     APP_CONFIG="${E2E_APP_CONFIG:-$ROOT/app.toml}" SERVER_CONFIG="${E2E_SERVER_CONFIG:-$ROOT/server.toml}" \
         "$ROOT/scripts/with-integrations.sh" "$OBELISK" server run --dev \

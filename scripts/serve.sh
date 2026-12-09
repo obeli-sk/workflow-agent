@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs Obelisk next to `obelisknet-local serve`, which serves the session database, the LLM
-# integration (set OBELISKNET_LLM_BASE_URL to the provider) and the browser when enabled
+# integration (set OBELISKNET_LOCAL_LLM_BASE_URL to the provider) and the browser when enabled
 # (scripts/with-integrations.sh; LOCAL_INTEGRATIONS=false keeps the URLs already set).
 set -euo pipefail
 cd "$(dirname "$0")/.."

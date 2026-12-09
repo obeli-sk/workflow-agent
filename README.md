@@ -121,8 +121,8 @@ directly.
 With Obelisk and `just` installed, start the server from the checkout.
 
 ```sh
-export OBELISKNET_LLM_BASE_URL=https://openrouter.ai/api/v1  # any OpenAI- or Anthropic-compatible endpoint
-export OBELISKNET_LLM_API_KEY=...                            # if the endpoint needs one
+export OBELISKNET_LOCAL_LLM_BASE_URL=https://openrouter.ai/api/v1  # any OpenAI- or Anthropic-compatible endpoint
+export OBELISKNET_LOCAL_LLM_API_KEY=...                            # if the endpoint needs one
 just serve
 ```
 
@@ -139,11 +139,11 @@ cloud's ports:
   `obelisk cloud app db pull --sql` restores the cloud database, so a pulled copy
   can be browsed locally;
 - the LLM integration on `LLM_BASE_URL=http://127.0.0.1:9190/v1`, which forwards
-  to `OBELISKNET_LLM_BASE_URL` with the key and lists its models as the cloud
+  to `OBELISKNET_LOCAL_LLM_BASE_URL` with the key and lists its models as the cloud
   gateway does;
 - the browser service when configured (see [Browser control](#browser-control)).
 
-`OBELISKNET_SQL_LISTEN`, `OBELISKNET_LLM_LISTEN` and `OBELISKNET_BROWSER_LISTEN`
+`OBELISKNET_LOCAL_SQL_LISTEN`, `OBELISKNET_LOCAL_LLM_LISTEN` and `OBELISKNET_LOCAL_BROWSER_LISTEN`
 move them. To use services of your own instead, set `LOCAL_INTEGRATIONS=false`
 with `DATABASE_URL` and `LLM_BASE_URL`.
 
@@ -181,11 +181,11 @@ list's `obelisk_apis` applies, else chat completions. Child sessions inherit
 their parent's choice.
 
 Locally, `obelisknet-local serve` provides the integration in front of
-`OBELISKNET_LLM_BASE_URL` (see [Running locally](#running-locally)). One
+`OBELISKNET_LOCAL_LLM_BASE_URL` (see [Running locally](#running-locally)). One
 endpoint option is
 [agent-backed-llm-server](https://github.com/obeli-sk/agent-backed-llm-server),
 which serves Claude and Codex subscriptions:
-`OBELISKNET_LLM_BASE_URL=http://127.0.0.1:9290/v1`.
+`OBELISKNET_LOCAL_LLM_BASE_URL=http://127.0.0.1:9290/v1`.
 
 ### Manage cloud apps from the agent
 

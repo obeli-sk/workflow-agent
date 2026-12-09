@@ -5,11 +5,11 @@ use flake .
 
 # The provider behind the LLM integration of `obelisknet-local serve` (`just serve`), which
 # the agent reaches on LLM_BASE_URL=http://127.0.0.1:9190/v1.
-export OBELISKNET_LLM_BASE_URL="https://openrouter.ai/api/v1"
-# export OBELISKNET_LLM_API_KEY="..."
+export OBELISKNET_LOCAL_LLM_BASE_URL="https://openrouter.ai/api/v1"
+# export OBELISKNET_LOCAL_LLM_API_KEY="..."
 # Other settings of the integration (default model, API rules): obelisknet-local README.
 ## agent-backed-llm-server (Claude and Codex subscriptions)
-# export OBELISKNET_LLM_BASE_URL="http://127.0.0.1:9290/v1"
+# export OBELISKNET_LOCAL_LLM_BASE_URL="http://127.0.0.1:9290/v1"
 
 # Obelisk version, used for constructing llms.txt URL and for fetching assets for `obelisk generate new`.
 export OBELISK_VERSION="v$(obelisk -v | cut -d ' ' -f 2)"

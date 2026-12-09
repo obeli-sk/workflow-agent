@@ -39,7 +39,7 @@ url_prefix = "$UI_URL"
 methods = ["GET"]
 EOF
 export E2E_APP_CONFIG="$E2E_TMP/app.toml"
-export OBELISKNET_BROWSER_LISTEN="127.0.0.1:${BROWSER_PORT}"
+export OBELISKNET_LOCAL_BROWSER_LISTEN="127.0.0.1:${BROWSER_PORT}"
 e2e_start_server
 
 RUN_FFQN="obelisk-agent:workflow/workflow.run-cancellable"
