@@ -51,15 +51,17 @@ SECONDS=0
 for listen in "${listens[@]}"; do
     until (exec 3<>"/dev/tcp/${listen%:*}/${listen##*:}") 2>/dev/null; do
         if ! kill -0 "$integrations" 2>/dev/null || [[ $SECONDS -ge 10 ]]; then
-            echo "obelisknet-local serve failed to start" >&2
+            echo "obelisknet-local failed to start" >&2
             exit 1
         fi
         sleep 0.2
     done
 done
+echo "obelisknet-local ready, running $@" >&2
 "$@" &
 command_pid=$!
 status=0
 wait "$command_pid" || status=$?
 command_pid=""
+echo "exitting with $status" >&2
 exit "$status"

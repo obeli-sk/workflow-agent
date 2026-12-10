@@ -143,7 +143,7 @@ e2e_start_server() {
     echo ">>> waiting for the server to become ready"
     if ! e2e_wait_until e2e_server_settled "$E2E_API_URL" "$E2E_SERVER_PID" || ! kill -0 "$E2E_SERVER_PID" 2>/dev/null; then
         echo "server did not become ready; log:" >&2
-        sed -n '1,300p' "$E2E_TMP/server.log" >&2
+        cat "$E2E_TMP/server.log" >&2
         return 1
     fi
 }
