@@ -45,16 +45,16 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796851209,
-        "narHash": "sha256-plq4B4XznZ45lSay4Y3I+GzwINCL5GeEAcp8I0drDHo=",
+        "lastModified": 1797153616,
+        "narHash": "sha256-k2ErAsSj4c+0BKKX4qr7QTowpnIETIE02FkIzWg+Kow=",
         "owner": "obeli-sk",
         "repo": "obelisk",
-        "rev": "73803201ce6f97b4c1b1ed3e1df74d2d6740a1ad",
+        "rev": "7f9c7751ca5d8f3acaf33eb63d355a1777a9b359",
         "type": "github"
       },
       "original": {
         "owner": "obeli-sk",
-        "ref": "v0.43.0-rc.24",
+        "ref": "v0.43.0-rc.26",
         "repo": "obelisk",
         "type": "github"
       }
