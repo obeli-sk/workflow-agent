@@ -2048,9 +2048,9 @@ function generateNew(interp, name, template, out) {
 
 // PORT: generate.rs: a name failing `validate_app_name` is replaced by a random one.
 function generatedAppName(requested, out) {
-    if (/^[a-z0-9-]{4,25}$/.test(requested) && !requested.startsWith("-") && !requested.endsWith("-")) return requested;
+    if (/^[a-z0-9-]{4,40}$/.test(requested) && !requested.startsWith("-") && !requested.endsWith("-")) return requested;
     const name = randomAppName();
-    out.stderr += `invalid app name \`${requested}\`: expected a DNS label (4-25 lowercase ASCII letters, digits, or interior hyphens); using generated app name \`${name}\`\n`;
+    out.stderr += `invalid app name \`${requested}\`: expected a DNS label (4-40 lowercase ASCII letters, digits, or interior hyphens); using generated app name \`${name}\`\n`;
     return name;
 }
 

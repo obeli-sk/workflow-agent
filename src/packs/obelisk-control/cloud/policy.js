@@ -230,18 +230,18 @@ function compare(a, b) {
 // The app name rules the provisioner enforces.
 export function validateAppName(name) {
     if (
-        typeof name !== "string" || name.length < 4 || name.length > 25
+        typeof name !== "string" || name.length < 4 || name.length > 40
         || !/^[a-z0-9-]+$/.test(name) || name.startsWith("-") || name.endsWith("-")
     ) {
-        throw `invalid app name \`${name}\`: expected a DNS label (4-25 lowercase ASCII letters, digits, or interior hyphens)`;
+        throw `invalid app name \`${name}\`: expected a DNS label (4-40 lowercase ASCII letters, digits, or interior hyphens)`;
     }
 }
 
 // PORT: cloud.rs's `validate_cloud_app_name`.
 export function validateCloudAppName(name) {
     validateAppName(name);
-    if (name.length > 20 || name.includes("--") || name.startsWith("system-") || name.startsWith("integrations-")) {
-        throw "Cloud app names must contain 4-20 lowercase letters, digits or single interior hyphens; system- and integrations- are reserved";
+    if (name.includes("--") || name.startsWith("system-") || name.startsWith("integrations-")) {
+        throw "Cloud app names must contain 4-40 lowercase letters, digits or single interior hyphens; system- and integrations- are reserved";
     }
 }
 

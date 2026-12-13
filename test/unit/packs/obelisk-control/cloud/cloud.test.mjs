@@ -11,7 +11,7 @@ const { default: upload } = await import("../../../../../src/packs/obelisk-contr
 const { default: openDraft } = await import("../../../../../src/packs/obelisk-control/cloud/draft-open.js");
 const { default: draftRequest } = await import("../../../../../src/packs/obelisk-control/cloud/draft-request.js");
 const { default: read } = await import("../../../../../src/packs/obelisk-control/cloud/read.js");
-const { appConfig } = await import("../../../../../src/packs/obelisk-control/cloud/policy.js");
+const { appConfig, validateCloudAppName } = await import("../../../../../src/packs/obelisk-control/cloud/policy.js");
 
 const POLICY = `app_name = "demo"
 [secrets]
@@ -534,4 +534,11 @@ test("app status compares app.toml with its integration files as JSON", async ()
     const plain = requests.filter((request) => request.path === "/v1/apps/demo/config/compare").at(-1);
     assert.equal(plain.headers["content-type"], "application/toml");
     assert.equal(plain.body, POLICY);
+});
+
+test("cloud app names allow 4-40 characters, as Obelisk 0.43.0-rc.26", () => {
+    validateCloudAppName("demo-agent-with-the-longest-allowed-name");
+    assert.throws(() => validateCloudAppName("demo-agent-with-the-longest-allowed-names"), /4-40/);
+    assert.throws(() => validateCloudAppName("abc"), /4-40/);
+    assert.throws(() => validateCloudAppName("my--app"), /single interior hyphens/);
 });
