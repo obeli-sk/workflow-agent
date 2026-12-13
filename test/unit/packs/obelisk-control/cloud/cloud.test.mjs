@@ -11,7 +11,7 @@ const { default: upload } = await import("../../../../../src/packs/obelisk-contr
 const { default: openDraft } = await import("../../../../../src/packs/obelisk-control/cloud/draft-open.js");
 const { default: draftRequest } = await import("../../../../../src/packs/obelisk-control/cloud/draft-request.js");
 const { default: read } = await import("../../../../../src/packs/obelisk-control/cloud/read.js");
-const { appConfig } = await import("../../../../../src/packs/obelisk-control/cloud/policy.js");
+const { appConfig, validateCloudAppName } = await import("../../../../../src/packs/obelisk-control/cloud/policy.js");
 
 const POLICY = `app_name = "demo"
 [secrets]
@@ -298,14 +298,16 @@ test("app status shows an idle-suspended app as resuming on request", async () =
 
 test("app status shows health and a failing wake-up", async () => {
     provisioner({ "GET /v1/apps/demo/status": {
-        app: appRow(), machine_state: "started", api_ready: false,
-        health: { status: "critical", critical_since: 1762180000000 },
-        wake_failure: { wake_at: 1762180000000, attempts: 3, retry_after: 1762180060000, error: "host unavailable" },
+        app: appRow({ reconciliation: { attempts: 2, next_attempt_at: "2025-11-03T14:28:40.000Z" } }),
+        machine_state: "started", api_ready: false,
+        health: { status: "critical", critical_since: "2025-11-03T14:26:40.000Z" },
+        wake_failure: { wake_at: "2025-11-03T14:26:40.000Z", attempts: 3, retry_after: "2025-11-03T15:27:40+01:00", error: "host unavailable" },
     }, "GET /v1/apps/demo/drafts": { drafts: [] } });
     const result = await run(["app", "status"], "", POLICY);
     assert.equal(result.exit_code, 0, result.stderr);
     assert.match(result.stderr, /\nAPI: \S+ \(unavailable\)\nWeb UI: https:\/\/webui--demo\.obelisk\.works\nInternal webhooks: https:\/\/internal--demo\.obelisk\.works\n/);
     assert.doesNotMatch(result.stderr, /External webhooks|URL:/);
+    assert.match(result.stderr, /\nReconciling: attempt 2, next at 2025-11-03 14:28:40 UTC\n/);
     assert.match(result.stderr, /\nHealth: critical since 2025-11-03 14:26:40 UTC\n/);
     assert.match(result.stderr, /\nWake-up failing: 3 attempts since 2025-11-03 14:26:40 UTC, next retry at 2025-11-03 14:27:40 UTC\nWake-up error: host unavailable\n/);
     provisioner({ "GET /v1/apps/demo/status": { app: appRow(), machine_state: "suspended", api_ready: null, health: null, wake_failure: null }, "GET /v1/apps/demo/drafts": { drafts: [] } });
@@ -315,8 +317,8 @@ test("app status shows health and a failing wake-up", async () => {
 
 test("app events lists recent events newest first", async () => {
     const requests = provisioner({ "GET /v1/apps/demo/events": { events: [
-        { event_id: 2, created_at: 1762180060000, level: "info", code: "machine.health.recovered", message: "Health check recovered after 60 s", details: null },
-        { event_id: 1, created_at: 1762180000000, level: "warn", code: "machine.health.critical", message: "Health check is critical", details: {} },
+        { event_id: 2, created_at: "2025-11-03T14:27:40.000Z", level: "info", code: "machine.health.recovered", message: "Health check recovered after 60 s", details: null },
+        { event_id: 1, created_at: "2025-11-03T14:26:40.000Z", level: "warn", code: "machine.health.critical", message: "Health check is critical", details: {} },
     ] } });
     const result = await run(["app", "events", "--limit", "7"], "", POLICY);
     assert.equal(result.exit_code, 0, result.stderr);
@@ -334,15 +336,15 @@ test("app events lists recent events newest first", async () => {
 test("cloud status shows the account's plan, hold, apps and allowances", async () => {
     const requests = provisioner({ "GET /v1/account": {
         plan: { name: "Hobby", price_usd: 15 }, apps_allowed: 4,
-        hold: { reason: "budget.storage_class_a", message: "Writes and lists used up.", created_at: 1 },
-        from: 0, to: 0,
+        hold: { reason: "budget.storage_class_a", message: "Writes and lists used up.", created_at: "2025-11-03T14:26:40.000Z" },
+        from: "2025-11-01T00:00:00.000Z", to: "2025-12-01T00:00:00.000Z",
         budgets: [
             { kind: "storage_class_a", allowance: 400000, used: 400100, state: "exhausted" },
             { kind: "llm", allowance: 4.5, used: 1.2, state: "ok" },
             { kind: "stored_bytes", allowance: 5368709120, used: 104857600, state: "ok" },
         ],
         apps: [{ app_name: "demo", status: "stopped", enabled: true }, { app_name: "old", status: "stopped", enabled: false }],
-        events: [{ event_id: 1, created_at: 1762180000000, level: "info", code: "account.hold.applied", message: "Apps stopped" }],
+        events: [{ event_id: 1, created_at: "2025-11-03T14:26:40.000Z", level: "info", code: "account.hold.applied", message: "Apps stopped" }],
     } });
     const result = await run(["status"], "", POLICY);
     assert.equal(result.exit_code, 0, result.stderr);
@@ -361,7 +363,7 @@ test("cloud status shows the account's plan, hold, apps and allowances", async (
 
 test("cloud events lists account events", async () => {
     const requests = provisioner({ "GET /v1/account/events": { events: [
-        { event_id: 1, created_at: 1762180000000, level: "warn", code: "account.budget.nearing", message: "80% of reads used" },
+        { event_id: 1, created_at: "2025-11-03T14:26:40.000Z", level: "warn", code: "account.budget.nearing", message: "80% of reads used" },
     ], next: null } });
     const result = await run(["events", "-n", "3"], "", POLICY);
     assert.equal(result.exit_code, 0, result.stderr);
@@ -534,4 +536,11 @@ test("app status compares app.toml with its integration files as JSON", async ()
     const plain = requests.filter((request) => request.path === "/v1/apps/demo/config/compare").at(-1);
     assert.equal(plain.headers["content-type"], "application/toml");
     assert.equal(plain.body, POLICY);
+});
+
+test("cloud app names allow 4-40 characters, as Obelisk 0.43.0-rc.26", () => {
+    validateCloudAppName("demo-agent-with-the-longest-allowed-name");
+    assert.throws(() => validateCloudAppName("demo-agent-with-the-longest-allowed-names"), /4-40/);
+    assert.throws(() => validateCloudAppName("abc"), /4-40/);
+    assert.throws(() => validateCloudAppName("my--app"), /single interior hyphens/);
 });

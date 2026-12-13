@@ -259,9 +259,9 @@ function quantity(kind, value) {
     }
 }
 
-// Unix milliseconds as UTC time.
-function time(ms) {
-    return Number.isInteger(ms) ? new Date(ms).toISOString().replace(/\.\d+Z$/, " UTC").replace("T", " ") : "unknown time";
+function time(value) {
+    const ms = typeof value === "string" ? Date.parse(value) : NaN;
+    return Number.isNaN(ms) ? "unknown time" : new Date(ms).toISOString().replace(/\.\d+Z$/, " UTC").replace("T", " ");
 }
 
 // PORT: output.rs's `health`: health check of a started Machine and a failing scheduled wake-up.

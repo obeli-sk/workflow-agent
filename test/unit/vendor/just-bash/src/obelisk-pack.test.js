@@ -985,7 +985,7 @@ test("cloud app pull writes app.toml and the active deployment", () => {
 
 test("deployment pull defaults to the active deployment", () => {
     const cloud = fakeCloud({
-        "GET /v1/info": serverInfo({ deployment_id: "Dep_1" }),
+        "GET /v1/info": serverInfo({ deployment_id: "Dep_1", deployment_digest: "sha256:abc" }),
         "GET /v1/deployments/Dep_1?include_generated_metadata=false": { deployment_toml: "# stored\n", files: [] },
     });
     const out = api(interp(), "deployment pull", cloud);
