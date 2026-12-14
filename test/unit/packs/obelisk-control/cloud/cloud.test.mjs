@@ -544,3 +544,34 @@ test("cloud app names allow 4-40 characters, as Obelisk 0.43.0-rc.26", () => {
     assert.throws(() => validateCloudAppName("abc"), /4-40/);
     assert.throws(() => validateCloudAppName("my--app"), /single interior hyphens/);
 });
+
+test("rate-limited cloud requests are repeated after Retry-After", async () => {
+    provisioner({});
+    const fetched = globalThis.fetch;
+    try {
+        let calls = 0;
+        const throttle = (waits, then) => async () => {
+            calls += 1;
+            const wait = waits.shift();
+            if (wait === undefined) return then();
+            return new Response('{"error":"Too many API requests; retry later"}', { status: 429, headers: { "retry-after": wait } });
+        };
+        globalThis.fetch = throttle(["0", "0"], () => new Response('{"draft_id":"d1"}', { status: 200 }));
+        assert.deepEqual(await openDraft("demo", "default", 1), { status: 200, body: '{"draft_id":"d1"}' });
+        assert.equal(calls, 3);
+        // A wait past the activity's limit returns the 429 to the shell at once.
+        calls = 0;
+        globalThis.fetch = throttle(["60"], () => assert.fail("not repeated"));
+        assert.equal((await openDraft("demo", "default", 1)).status, 429);
+        assert.equal(calls, 1);
+        // `cloudRequest` reports it as an error.
+        calls = 0;
+        globalThis.fetch = throttle(["0", "60"], () => assert.fail("not repeated"));
+        const listed = await run(["app", "list"], "", null, null);
+        assert.equal(listed.exit_code, 1);
+        assert.match(listed.stderr, /Too many API requests; retry later \(HTTP 429\)/);
+        assert.equal(calls, 2);
+    } finally {
+        globalThis.fetch = fetched;
+    }
+});

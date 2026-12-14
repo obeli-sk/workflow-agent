@@ -14,6 +14,26 @@ export function cloudToken() {
     return token;
 }
 
+// Longest an activity waits out the cloud's rate limit, well inside its 30 s lock expiry.
+const RATE_LIMIT_WAIT_MS = 10_000;
+
+// PORT: cloud.rs's `send_throttled`: repeats a request after `Retry-After` while the cloud answers
+// 429. The app proxy refuses throttled requests before the provisioner sees them, so repeating is
+// safe. A longer wait returns the 429.
+export async function fetchThrottled(url, init) {
+    let waited = 0;
+    for (;;) {
+        const response = await fetch(url, init);
+        if (response.status !== 429 || typeof setTimeout !== "function") return response;
+        const seconds = Number((response.headers.get("retry-after") ?? "").trim());
+        const wait = Number.isInteger(seconds) && seconds >= 0 ? seconds * 1000 : null;
+        if (wait === null || waited + wait > RATE_LIMIT_WAIT_MS) return response;
+        await response.text().catch(() => "");
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        waited += wait;
+    }
+}
+
 // `kind`: "read", "command" (sends an Idempotency-Key), "secret" (redacts error bodies) or "secret-command" (both).
 // `toml` sends a verbatim app.toml instead of a JSON `body`.
 export async function cloudRequest(method, segments, { body, toml, kind = "read", commandId, verbose = false, log, query, draftId = null } = {}) {
@@ -32,7 +52,7 @@ export async function cloudRequest(method, segments, { body, toml, kind = "read"
     const url = `${cloudBase()}/${segments.map(encodeURIComponent).join("/")}${search}`;
     let response;
     try {
-        response = await fetch(url, { method, headers, body: toml ?? (body === undefined ? undefined : JSON.stringify(body)) });
+        response = await fetchThrottled(url, { method, headers, body: toml ?? (body === undefined ? undefined : JSON.stringify(body)) });
     } catch (error) {
         throw id ? `Cloud request failed; retry the same command with --command-id ${id}` : `Cloud request failed: ${error}`;
     }
@@ -61,7 +81,7 @@ export async function provisionerResponse(method, segments, body = null, command
     const url = `${cloudBase()}/${segments.map(encodeURIComponent).join("/")}`;
     let response;
     try {
-        response = await fetch(url, { method, headers, body: body ?? undefined });
+        response = await fetchThrottled(url, { method, headers, body: body ?? undefined });
     } catch (error) {
         throw `Cloud request failed: ${error}`;
     }
