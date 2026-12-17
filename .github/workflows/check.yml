@@ -78,8 +78,7 @@ jobs:
 
   verify:
     runs-on: ubuntu-24.04
-    # Placeholders so verification runs without --allow-unavailable-runtime-config,
-    # which would also skip checks such as exec digests.
+    # App policy URL prefixes must resolve during verification.
     env:
       LLM_BASE_URL: "http://127.0.0.1:9190/v1"
     steps:

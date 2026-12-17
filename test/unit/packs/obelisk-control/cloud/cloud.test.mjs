@@ -538,7 +538,7 @@ test("app status compares app.toml with its integration files as JSON", async ()
     assert.equal(plain.body, POLICY);
 });
 
-test("cloud app names allow 4-40 characters, as Obelisk 0.43.0-rc.26", () => {
+test("cloud app names allow 4-40 characters, as Obelisk 0.43.0", () => {
     validateCloudAppName("demo-agent-with-the-longest-allowed-name");
     assert.throws(() => validateCloudAppName("demo-agent-with-the-longest-allowed-names"), /4-40/);
     assert.throws(() => validateCloudAppName("abc"), /4-40/);
