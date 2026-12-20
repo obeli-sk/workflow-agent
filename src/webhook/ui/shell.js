@@ -18,6 +18,7 @@ const SHELL_HTML = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>obelisk-agent</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -243,14 +244,39 @@ const SHELL_HTML = `<!doctype html>
     aside { width: 220px; }
     #detail-body, .detail-head, #composer { padding-left: 1rem; padding-right: 1rem; }
   }
-  /* Phones: the session list stacks above the transcript. */
-  @media (max-width: 640px) {
-    body { flex-direction: column; }
-    aside { width: auto; max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
-    aside header { display: flex; align-items: center; gap: 0.8rem; padding: 0.7rem 1rem; }
-    aside header h1 { margin: 0; flex: 1; }
-    #new-convo { width: auto; }
-    .bubble.user { max-width: 100%; }
+  #toggle-runs { display: none; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; height: 100dvh; overflow: hidden; }
+    aside { width: auto; max-height: 45dvh; border-right: 0; border-bottom: 1px solid var(--line); }
+    aside header { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.75rem; padding-top: max(0.4rem, env(safe-area-inset-top)); }
+    aside header h1 { display: none; }
+    #toggle-runs { display: block; min-height: 44px; padding: 0.4rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); cursor: pointer; }
+    #new-convo { width: auto; margin-left: auto; min-height: 44px; }
+    aside:not(.runs-open) .runs, aside:not(.runs-open) .stuck-banner { display: none; }
+    .runs { min-height: 0; overscroll-behavior: contain; }
+    .run-item { min-height: 48px; }
+    main, #detail { min-height: 0; }
+    #detail { overflow-x: hidden; overscroll-behavior: contain; }
+    #detail-body, .detail-head, #composer { padding-left: max(0.75rem, env(safe-area-inset-left)); padding-right: max(0.75rem, env(safe-area-inset-right)); }
+    #detail-body { overflow-wrap: anywhere; padding-top: 0.65rem; }
+    .detail-head { padding-top: 0.55rem; padding-bottom: 0.5rem; }
+    .meta { overflow-wrap: anywhere; }
+    .meta button, .meta #cancel-confirm, form.ask button, .logs-head button { min-height: 44px; }
+    .bubble.user { max-width: 95%; }
+    .bubble.markdown { padding: 0.75em; }
+    .step { padding-left: 0.8em; margin-left: 0.2em; }
+    .call summary { flex-wrap: wrap; min-height: 44px; }
+    .call summary code { min-width: 0; overflow-wrap: anywhere; }
+    .call summary .call-interrupt { min-height: 44px; }
+    #composer { flex-shrink: 0; padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+    #composer form textarea, form.ask textarea, #composer select { font-size: 16px; }
+    #composer form textarea { max-height: 25dvh; }
+    .composer-row { flex-wrap: wrap; }
+    .composer-selects { flex: 1 0 100%; }
+    #composer select { min-width: 0; min-height: 44px; flex: 1 1 40%; }
+    #composer #new-backend { flex-basis: 100%; }
+    #composer-send, #composer-stop { min-height: 44px; }
+    main .empty { margin-top: 2rem; }
   }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
@@ -267,6 +293,7 @@ const SHELL_HTML = `<!doctype html>
 <aside>
   <header>
     <h1>obelisk-agent</h1>
+    <button type="button" id="toggle-runs" aria-expanded="false" aria-controls="runs">☰ Conversations</button>
     <button type="button" id="new-convo">+ New conversation</button>
   </header>
   <a class="stuck-banner" id="stuck-banner" target="_blank" rel="noopener" hidden></a>
@@ -395,6 +422,7 @@ function readSelectedFromUrl() {
 }
 
 function setSelected(id) {
+  setRunsOpen(false);
   if (id !== state.selected && detailAbort) detailAbort.abort();
   state.selected = id;
   state.detail = null;
@@ -1171,7 +1199,7 @@ function renderDetail(forceScroll = false) {
       submitAnswer(f.dataset.child, f.querySelector('textarea').value);
     });
     f.querySelector('textarea').addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && !ev.shiftKey) {
+      if (!ev.isComposing && !matchMedia("(max-width: 760px) and (pointer: coarse)").matches && ev.key === 'Enter' && !ev.shiftKey) {
         ev.preventDefault();
         f.requestSubmit();
       }
@@ -1389,6 +1417,7 @@ function restoreCallScroll(main, saved) {
 }
 
 function focusComposer() {
+  if (matchMedia("(max-width: 760px) and (pointer: coarse)").matches) return;
   const input = document.getElementById('composer-input');
   if (!input || input.disabled) return;
   try { input.focus({ preventScroll: true }); }
@@ -2132,7 +2161,7 @@ document.getElementById('composer-stop').addEventListener('click', () => {
 
 // Enter sends; Shift+Enter inserts a newline (chat-composer convention).
 document.getElementById('composer-input').addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && !ev.shiftKey) {
+  if (!ev.isComposing && !matchMedia("(max-width: 760px) and (pointer: coarse)").matches && ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault();
     if (document.getElementById('composer-send').disabled) return;
     sendComposer();
@@ -2146,6 +2175,14 @@ document.getElementById('composer-input').addEventListener('keydown', (ev) => {
 // prompt), true again if they scroll back down themselves.
 document.getElementById('detail').addEventListener('scroll', () => {
   state.stickToBottom = isNearBottom(document.getElementById('detail'));
+});
+
+function setRunsOpen(open) {
+  document.querySelector("aside").classList.toggle("runs-open", open);
+  document.getElementById("toggle-runs").setAttribute("aria-expanded", String(open));
+}
+document.getElementById("toggle-runs").addEventListener("click", () => {
+  setRunsOpen(!document.querySelector("aside").classList.contains("runs-open"));
 });
 
 document.getElementById('new-convo').addEventListener('click', () => {
