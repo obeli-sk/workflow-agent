@@ -39,6 +39,7 @@ function sandbox() {
         setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => {},
         fetch: async () => ({ ok: false, status: 0, json: async () => ({}) }),
         alert: () => {},
+        matchMedia: () => ({ matches: false }),
         console, process: { env: {} },
         URL, URLSearchParams, TextDecoder,
         atob: (s) => Buffer.from(s, "base64").toString("binary"),

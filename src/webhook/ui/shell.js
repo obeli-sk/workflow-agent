@@ -1199,7 +1199,7 @@ function renderDetail(forceScroll = false) {
       submitAnswer(f.dataset.child, f.querySelector('textarea').value);
     });
     f.querySelector('textarea').addEventListener('keydown', (ev) => {
-      if (!ev.isComposing && !matchMedia("(max-width: 760px) and (pointer: coarse)").matches && ev.key === 'Enter' && !ev.shiftKey) {
+      if (!ev.isComposing && !isTouchPhone() && ev.key === 'Enter' && !ev.shiftKey) {
         ev.preventDefault();
         f.requestSubmit();
       }
@@ -1416,8 +1416,13 @@ function restoreCallScroll(main, saved) {
   }
 }
 
+// Phones get the native Enter (newline) and no autofocus (it pops the keyboard).
+function isTouchPhone() {
+  return matchMedia("(max-width: 760px) and (pointer: coarse)").matches;
+}
+
 function focusComposer() {
-  if (matchMedia("(max-width: 760px) and (pointer: coarse)").matches) return;
+  if (isTouchPhone()) return;
   const input = document.getElementById('composer-input');
   if (!input || input.disabled) return;
   try { input.focus({ preventScroll: true }); }
@@ -2161,7 +2166,7 @@ document.getElementById('composer-stop').addEventListener('click', () => {
 
 // Enter sends; Shift+Enter inserts a newline (chat-composer convention).
 document.getElementById('composer-input').addEventListener('keydown', (ev) => {
-  if (!ev.isComposing && !matchMedia("(max-width: 760px) and (pointer: coarse)").matches && ev.key === 'Enter' && !ev.shiftKey) {
+  if (!ev.isComposing && !isTouchPhone() && ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault();
     if (document.getElementById('composer-send').disabled) return;
     sendComposer();
